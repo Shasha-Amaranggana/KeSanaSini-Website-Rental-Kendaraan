@@ -109,11 +109,29 @@ orders-page
                         </div>
 
                         <span class="timeline-current-status">
+
                             {% if cancellation_is_pending %}
+
                                 Pembatalan Diajukan
+
+                            {% elif rental.status == rental.STATUS_BATAL
+                                and cancellation
+                                and cancellation.initiated_by == 'customer'
+                                and cancellation.refund_amount is not none
+                                and cancellation.status in [
+                                    'Pembatalan Disetujui',
+                                    'Menunggu Pengembalian Dana'
+                                ]
+                                and not cancellation.refunded_at %}
+
+                                Pembatalan Disetujui
+
                             {% else %}
+
                                 {{ rental.status }}
+
                             {% endif %}
+
                         </span>
                     </div>
 
@@ -147,34 +165,117 @@ orders-page
                     <!-- TIMELINE STATUS -->
                     <div class="timeline-section">
 
-                        <!-- TIMELINE PEMBATALAN YANG MEMILIKI CATATAN TERSENDIRI -->
+                        <!-- PERINGATAN SEWA -->
+                        {% if rental.is_overdue %}
+
+                                <!-- PERINGATAN KETERLAMBATAN -->
+                            <div
+                                style=
+                                "margin-bottom:15px; padding:10px 14px;
+                                background:#FEE2E2; border-left:4px solid #DC2626;
+                                border-radius:6px; color:#991B1B;
+                                font-size:12px; line-height:1.5;">
+                                <strong>
+                                    <i class="fa-solid fa-triangle-exclamation"></i>
+                                    Keterlambatan:
+                                </strong>
+                                Masa sewa telah melewati batas waktu pengembalian. Dikenakan denda keterlambatan berjalan sebesar
+                                <strong>
+                                    Rp{{ "{:,.0f}".format(rental.active_fine).replace(",", ".") }}
+                                </strong>
+                                ({{ rental.late_days }} hari).
+                            </div>
+
+                        {% elif rental.is_due_soon %}
+                            
+                            <!-- PENGINGAT BATAS PENGEMBALIAN -->
+                            <div
+                                style=
+                                "margin-bottom:15px; padding:10px 14px;
+                                background:#FEF3C7; border-left:4px solid #D97706;
+                                border-radius:6px; color:#92400E;
+                                font-size:12px; line-height:1.5;">
+                                <strong>
+                                    <i class="fa-solid fa-clock"></i>
+                                    Pengingat:
+                                </strong>
+                                Masa sewa tersisa
+                                <strong>   
+                                    {{ rental.remaining_label }}
+                                </strong>
+                                . Batas pengembalian: {{ rental.end_date | tanggal_id }}, {{ rental.return_time }}.
+                            </div>
+
+                        {% endif %}
+
+                        <!-- TIMELINE PEMBATALAN -->
                         {% if cancellation_steps %}
 
-                            <div class="timeline-steps">
+                            <!-- PENGUMUMAN PESANAN DIBATALKAN -->
+                            {% if dibatalkan_otomatis_batas_pembayaran %}
+
+                                <div class="cancellation-status-announcement">
+                                    Pesanan Dibatalkan Otomatis karena Melewati Batas Waktu Pembayaran
+                                </div>
+
+                            {% elif dibatalkan_otomatis_tidak_diambil %}
+
+                                <div class="cancellation-status-announcement">
+                                    Pesanan Dibatalkan Otomatis karena Kendaraan tidak segera Diambil
+                                </div>
+
+                            {% elif (
+                                rental.status == rental.STATUS_BATAL
+                                and not dibatalkan_otomatis
+                                and (
+                                    cancellation is none
+                                    or cancellation.initiated_by == 'admin'
+                                )
+                            ) %}
+
+                                <div class="cancellation-status-announcement">
+                                    Pesanan Dibatalkan oleh Admin
+                                </div>
+
+                            {% elif not dibatalkan_otomatis %}
+
+                                <div class="cancellation-status-announcement">
+                                    Pesanan Dibatalkan oleh Anda
+                                </div>
+
+                            {% endif %}
+
+                            <div class="cancellation-timeline">
 
                                 {% for icon, label, waktu in cancellation_steps %}
 
-                                    <div class="timeline-step
+                                    <div class="cancellation-timeline-step
                                         {% if loop.index0 < cancellation_completed_steps %}
                                             completed
                                         {% elif loop.index0 == cancellation_completed_steps %}
                                             current
                                         {% endif %}">
 
-                                        <div class="timeline-icon">
+                                        <div class="cancellation-timeline-icon">
                                             <i class="fa-solid {{ icon }}"></i>
                                         </div>
 
                                         <span>{{ label }}</span>
 
                                         {% if waktu %}
+
+                                            <!-- WAKTU TAHAP YANG SUDAH TERCATAT -->
                                             <small>
                                                 {{ waktu | tanggal_id }}
                                                 <br>
                                                 Pukul {{ waktu.strftime('%H:%M') }}
                                             </small>
-                                        {% else %}
-                                            <small>Menunggu proses</small>
+
+                                        {% elif loop.index0 == cancellation_completed_steps %}
+
+                                            <!-- KETERANGAN HANYA UNTUK TAHAP YANG SEDANG BERJALAN -->
+                                            <small>Menunggu Proses</small>
+
                                         {% endif %}
 
                                     </div>
@@ -183,84 +284,87 @@ orders-page
 
                             </div>
 
-                        <!-- PEMBATALAN LANGSUNG OLEH ADMIN ATAU SISTEM TANPA REFUND -->
-                        {% elif rental.status == rental.STATUS_BATAL %}
+                            <!-- ALASAN PEMBATALAN YANG TERSIMPAN -->
+                            {% set alasan_tersimpan =
+                                cancellation.reason
+                                if cancellation and cancellation.reason
+                                else rental.cancellation_reason
+                            %}
 
-                            <div class="timeline-cancelled">
-                                <i class="fa-solid fa-circle-xmark"></i>
+                            {% if alasan_tersimpan %}
+                                <div class="cancellation-timeline-reason">
+                                    <span>Alasan Pembatalan:</span>
+                                    <span>{{ alasan_tersimpan }}</span>
+                                </div>
+                            {% endif %}
 
-                                <div class="timeline-cancelled-content">
+                        {% endif %}
 
-                                    <strong>
-                                        {% if dibatalkan_otomatis %}
-                                            Pesanan dibatalkan karena melewati batas waktu pembayaran.
-                                        {% else %}
-                                            Pesanan Anda dibatalkan oleh admin.
-                                        {% endif %}
-                                    </strong>
+                        <!-- JUDUL RINCIAN STATUS TERCATAT -->
+                        {% if cancellation_steps %}
+                            <h3 class="recorded-status-heading">
+                                Rincian Status Tercatat
+                            </h3>
+                        {% endif %}
 
-                                    {% set waktu_batal = timeline_times.get('cancelled') %}
+                        <!-- TIMELINE STATUS PENYEWAAN TETAP DITAMPILKAN -->
+                        <div class="timeline-steps {% if cancellation_is_pending or (rental.status == rental.STATUS_BATAL and cancellation_steps) %}timeline-cancellation-mode{% endif %} {% if rental.payment_status in ['Menunggu Konfirmasi', 'Lunas'] %}timeline-payment-completed{% endif %}">
 
-                                    {% if waktu_batal %}
-                                        <small class="timeline-cancelled-time">
-                                            {{ waktu_batal | tanggal_id }},
-                                            pukul {{ waktu_batal.strftime('%H:%M') }}
-                                        </small>
-                                    {% endif %}
+                            {% set steps = [
+                                ('fa-file-lines', 'Pesanan Dibuat', 'created'),
+                                ('fa-wallet', 'Pembayaran', 'payment'),
+                                ('fa-car-side', 'Pengambilan', 'pickup'),
+                                ('fa-key', 'Sedang Disewa', 'in_use'),
+                                ('fa-circle-check', 'Selesai', 'completed')
+                            ] %}
 
-                                    {% if rental.cancellation_reason %}
+                            {% for icon, label, time_key in steps %}
+
+                                {% set waktu = timeline_times.get(time_key) %}
+
+                                <div class="timeline-step
+                                    {% if rental.status == rental.STATUS_BATAL and cancellation_steps %}
+                                        {% if waktu %}completed{% endif %}
+                                    {% elif loop.index0 < current_step %}
+                                        completed
+                                    {% elif loop.index0 == current_step %}
+                                        current
+                                    {% endif %}">
+
+                                    <div class="timeline-icon">
+                                        <i class="fa-solid {{ icon }}"></i>
+                                    </div>
+
+                                    <span>{{ label }}</span>
+
+                                    {% if cancellation_is_pending
+                                        and loop.index0 > current_step %}
+
+                                        <small>Dibatalkan</small>
+
+                                    {% elif rental.status == rental.STATUS_BATAL
+                                        and cancellation_steps
+                                        and loop.index0 > 0
+                                        and not waktu %}
+
+                                        <small>Dibatalkan</small>
+
+                                    {% elif waktu %}
+
                                         <small>
-                                            Alasan: {{ rental.cancellation_reason }}
+                                            {{ waktu | tanggal_id }}
+                                            <br>
+                                            Pukul {{ waktu.strftime('%H:%M') }}
                                         </small>
+
                                     {% endif %}
 
                                 </div>
 
-                            </div>
+                            {% endfor %}
 
-                        <!-- TIMELINE PENYEWAAN NORMAL -->
-                        {% else %}
+                        </div>
 
-                            <div class="timeline-steps">
-
-                                {% set steps = [
-                                    ('fa-file-lines', 'Pesanan Dibuat', 'created'),
-                                    ('fa-wallet', 'Pembayaran', 'payment'),
-                                    ('fa-car-side', 'Pengambilan', 'pickup'),
-                                    ('fa-key', 'Sedang Disewa', 'in_use'),
-                                    ('fa-circle-check', 'Selesai', 'completed')
-                                ] %}
-
-                                {% for icon, label, time_key in steps %}
-
-                                    <div class="timeline-step
-                                        {% if loop.index0 < current_step %}completed
-                                        {% elif loop.index0 == current_step %}current
-                                        {% endif %}">
-
-                                        <div class="timeline-icon">
-                                            <i class="fa-solid {{ icon }}"></i>
-                                        </div>
-
-                                        <span>{{ label }}</span>
-
-                                        {% set waktu = timeline_times.get(time_key) %}
-
-                                        {% if waktu %}
-                                            <small>
-                                                {{ waktu | tanggal_id }}
-                                                <br>
-                                                Pukul {{ waktu.strftime('%H:%M') }}
-                                            </small>
-                                        {% endif %}
-
-                                    </div>
-
-                                {% endfor %}
-
-                            </div>
-
-                        {% endif %}
 
                     </div>
 
@@ -301,51 +405,8 @@ orders-page
                         <!-- RINCIAN BIAYA -->
                         <div class="order-detail-pricing">
 
-                            <!-- PERINGATAN SEWA -->
-                            {% if rental.is_overdue %}
-
-                                 <!-- PERINGATAN KETERLAMBATAN -->
-                                <div
-                                    style=
-                                    "margin-bottom:15px; padding:10px 14px;
-                                    background:#FEE2E2; border-left:4px solid #DC2626;
-                                    border-radius:6px; color:#991B1B;
-                                    font-size:12px; line-height:1.5;">
-                                    <strong>
-                                        <i class="fa-solid fa-triangle-exclamation"></i>
-                                        Keterlambatan:
-                                    </strong>
-                                    Masa sewa telah melewati batas waktu pengembalian. Dikenakan denda keterlambatan berjalan sebesar
-                                    <strong>
-                                        Rp{{ "{:,.0f}".format(rental.active_fine).replace(",", ".") }}
-                                    </strong>
-                                    ({{ rental.late_days }} hari).
-                                </div>
-
-                            {% elif rental.is_due_soon %}
-                                
-                                <!-- PENGINGAT BATAS PENGEMBALIAN -->
-                                <div
-                                    style=
-                                    "margin-bottom:15px; padding:10px 14px;
-                                    background:#FEF3C7; border-left:4px solid #D97706;
-                                    border-radius:6px; color:#92400E;
-                                    font-size:12px; line-height:1.5;">
-                                    <strong>
-                                        <i class="fa-solid fa-clock"></i>
-                                        Pengingat:
-                                    </strong>
-                                    Masa sewa tersisa
-                                    <strong>   
-                                        {{ rental.remaining_label }}
-                                    </strong>
-                                    . Batas pengembalian: {{ rental.end_date | tanggal_id }}, {{ rental.return_time }}.
-                                </div>
-
-                            {% endif %}
-
                             <!-- BIAYA PENYEWAAN -->
-                            <h3>Rincian Biaya</h3>
+                            <h3>Rincian Biaya dan Informasi Pembayaran</h3>
 
                             <!-- BIAYA SEWA KENDARAAN -->
                             <p>
@@ -414,8 +475,6 @@ orders-page
                             {% endif %}
 
                             <!-- INFORMASI PEMBAYARAN -->
-                            <h3>Informasi Pembayaran</h3>
-
                             <p>
                                 <span>Status pembayaran</span>
                                 <strong>
@@ -423,36 +482,230 @@ orders-page
                                 </strong>
                             </p>
 
-                            <!-- TOMBOL PEMBAYARAN -->
-                            {% if rental.payment_status != 'Lunas'
-                            and rental.status == rental.STATUS_MENUNGGU_BAYAR
-                            and not cancellation_is_pending %}
+                        </div>
 
-                                <a
-                                    href="{{ url_for('main.pembayaran', rental_id=rental.id) }}"
-                                    class="btn-pembayaran">
-                                    <i class="fa-solid fa-wallet"></i>
-                                    Lakukan Pembayaran
-                                </a>
+                    </div>
 
+                    <!-- REVIEW HANYA DAPAT DIBERIKAN SETELAH PESANAN SELESAI -->
+                    {% if rental.status == rental.STATUS_SELESAI %}
+                    <div
+                        class="cancel-modal-overlay review-modal-overlay"
+                        id="reviewModal"
+                        aria-hidden="true">
+
+                        <div
+                            class="cancel-modal review-modal"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="reviewModalTitle">
+
+                            <div class="cancel-modal-icon">
+                                <i class="fa-solid fa-star"></i>
+                            </div>
+
+                            <h2 id="reviewModalTitle">
+                                {{ 'Edit Rating dan Review' if review_existing else 'Rating dan Review' }}
+                            </h2>
+
+                            <section class="order-review-panel">
+
+                                <p class="order-review-description">
+                                    {% if review_existing %}
+                                        Ubah rating dan review untuk pesanan ini.
+                                    {% else %}
+                                        Pesanan telah selesai! Bagikan pengalamanmu menyewa kendaraan ini.
+                                    {% endif %}
+                                </p>
+
+                                <form
+                                    method="POST"
+                                    action="{{ url_for('main.kirim_review_pesanan', rental_id=rental.id) }}"
+                                    class="order-review-form"
+                                    id="order-review-form">
+
+                                    <!-- RATING KENDARAAN -->
+                                    <div class="review-item">
+                                        <label>Kendaraan</label>
+
+                                        <div
+                                            class="review-stars"
+                                            data-rating-target="rating"
+                                            data-initial-rating="{{ review_existing.rating if review_existing else 0 }}"
+                                            role="radiogroup"
+                                            aria-label="Rating kendaraan">
+
+                                            {% for angka in range(1, 6) %}
+                                            <button
+                                                type="button"
+                                                class="review-star"
+                                                data-value="{{ angka }}"
+                                                role="radio"
+                                                aria-checked="false"
+                                                aria-label="{{ angka }} dari 5 bintang">
+                                                ★
+                                            </button>
+                                            {% endfor %}
+                                        </div>
+
+                                        <input
+                                            type="hidden"
+                                            name="rating"
+                                            id="review-rating"
+                                            value="{{ review_existing.rating if review_existing else '' }}"
+                                            required>
+                                    </div>
+
+                                    <!-- RATING SOPIR -->
+                                    {% if rental.driver_id is not none %}
+                                    <div class="review-item">
+                                        <label>Sopir</label>
+
+                                        <div
+                                            class="review-stars"
+                                            data-rating-target="rating_driver"
+                                            data-initial-rating="{{ review_existing.rating_driver if review_existing and review_existing.rating_driver else 0 }}"
+                                            role="radiogroup"
+                                            aria-label="Rating sopir">
+
+                                            {% for angka in range(1, 6) %}
+                                            <button
+                                                type="button"
+                                                class="review-star"
+                                                data-value="{{ angka }}"
+                                                role="radio"
+                                                aria-checked="false"
+                                                aria-label="{{ angka }} dari 5 bintang">
+                                                ★
+                                            </button>
+                                            {% endfor %}
+                                        </div>
+
+                                        <input
+                                            type="hidden"
+                                            name="rating_driver"
+                                            id="review-rating-driver"
+                                            value="{{ review_existing.rating_driver if review_existing and review_existing.rating_driver else '' }}"
+                                            required>
+
+                                        <small
+                                            class="review-rating-hint"
+                                            data-rating-hint="rating_driver">
+                                            Pilih rating sopir
+                                        </small>
+                                    </div>
+                                    {% endif %}
+
+                                    <!-- KOMENTAR -->
+                                    <div class="review-item">
+                                        <label for="review-comment">
+                                            Penilaian/Catatan Tambahan (opsional)
+                                        </label>
+
+                                        <textarea
+                                            id="review-comment"
+                                            name="comment"
+                                            rows="4"
+                                            maxlength="1000"
+                                            placeholder="Tuliskan penilaian atau catatan tambahan anda...">{{ review_existing.comment if review_existing and review_existing.comment else '' }}</textarea>
+                                    </div>
+
+                                    <button type="submit" class="review-submit-btn">
+                                        {{ 'Simpan Perubahan' if review_existing else 'Kirim Ulasan' }}
+                                    </button>
+
+                                </form>
+                            </section>
+                        </div>
+                    </div>
+                    {% endif %}
+
+
+                    <!-- REVIEW DAN RATING TAMPIL LANGSUNG DI DETAIL PESANAN -->
+                    {% if rental.status == rental.STATUS_SELESAI and review_existing %}
+                    <div class="order-review-result">
+                        <h3>Rating dan Review Kamu</h3>
+
+                        <div class="order-review-result-item">
+                            <strong>Rating Kendaraan</strong>
+
+                            <div class="review-stars review-stars-static">
+                                {% for angka in range(1, 6) %}
+                                    <span class="review-star {% if angka <= review_existing.rating %}is-selected{% endif %}">★</span>
+                                {% endfor %}
+                            </div>
+                        </div>
+
+                        {% if rental.driver_id is not none %}
+                        <div class="order-review-result-item">
+                            <strong>Rating Sopir</strong>
+
+                            {% if review_existing.rating_driver %}
+                            <div class="review-stars review-stars-static">
+                                {% for angka in range(1, 6) %}
+                                    <span class="review-star {% if angka <= review_existing.rating_driver %}is-selected{% endif %}">★</span>
+                                {% endfor %}
+                            </div>
+                            {% else %}
+                            <p>Belum ada rating sopir.</p>
                             {% endif %}
+                        </div>
+                        {% endif %}
 
-                            <!-- TOMBOL BATALKAN PESANAN -->
-                            {% if rental.status in [
-                                rental.STATUS_MENUNGGU_BAYAR,
-                                rental.STATUS_MENUNGGU_KONFIRMASI,
-                                rental.STATUS_PENGAMBILAN
-                            ] and not cancellation_is_pending %}
+                        {% if review_existing.comment %}
+                        <div class="order-review-result-item">
+                            <strong>Komentar</strong>
+                            <p>{{ review_existing.comment }}</p>
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+
+                    <!-- TOMBOL RATING DAN REVIEW PESANAN SELESAI -->
+                    {% if rental.status == rental.STATUS_SELESAI %}
+                        <div class="review-button-area">
+
+                            <!-- TOMBOL MEMBUKA MODAL RATING DAN REVIEW -->
+                            <button
+                                type="button"
+                                class="btn-batalkan-pesanan btn-review-open"
+                                onclick="bukaModalReview()">
+                                <i class="fa-solid fa-star"></i>
+                                
+                                {% if review_existing %}
+                                    Edit Rating dan Review
+                                {% else %}
+                                    Beri Rating dan Review
+                                {% endif %}
+                            </button>
+
+                        </div>
+                    {% endif %}
+
+                    <!-- AREA TOMBOL PEMBAYARAN DAN PEMBATALAN -->
+                    <div class="detail-action-area">
+
+                        <!-- TOMBOL PEMBAYARAN -->
+                        {% if rental.payment_status != 'Lunas'
+                        and rental.status == rental.STATUS_MENUNGGU_BAYAR
+                        and not cancellation_is_pending %}
+
+                            <a
+                                href="{{ url_for('main.pembayaran', rental_id=rental.id) }}"
+                                class="btn-pembayaran">
+                                <i class="fa-solid fa-wallet"></i>
+                                Lanjutkan Pembayaran
+                            </a>
+
+                        {% endif %}
+
+                        <!-- TOMBOL BATALKAN PESANAN -->
+                        {% if rental.status in [
+                            rental.STATUS_MENUNGGU_BAYAR,
+                            rental.STATUS_MENUNGGU_KONFIRMASI,
+                            rental.STATUS_PENGAMBILAN
+                        ] and not cancellation_is_pending %}
 
                             <div class="cancel-order-form">
-
-                                <!-- INFORMASI PEMBATALAN SETELAH PEMBAYARAN -->
-                                {% if rental.status != rental.STATUS_MENUNGGU_BAYAR %}
-                                    <p class="cancel-order-note">
-                                        Jika pembayaran sudah dilakukan, hubungi admin
-                                        untuk mengurus pengembalian dana.
-                                    </p>
-                                {% endif %}
 
                                 <!-- TOMBOL MEMBUKA MODAL PEMBATALAN -->
                                 <button
@@ -465,142 +718,141 @@ orders-page
 
                             </div>
 
-                            <!-- BENTUK KONFIRMASI PEMBATALAN -->
+                        {% endif %}
+
+                        <!-- BENTUK KONFIRMASI PEMBATALAN -->
+                        <div
+                            class="cancel-modal-overlay"
+                            id="cancelConfirmModal"
+                            aria-hidden="true">
+
                             <div
-                                class="cancel-modal-overlay"
-                                id="cancelConfirmModal"
-                                aria-hidden="true">
-
-                                <div
-                                    class="cancel-modal"
-                                    role="dialog"
-                                    aria-modal="true"
-                                    aria-labelledby="cancelConfirmTitle">
-                                
-                                    <!-- IKON KONFIRMASI -->
-                                    <div class="cancel-modal-icon">
-                                        <i class="fa-solid fa-circle-exclamation"></i>
-                                    </div>
-
-                                    <h2 id="cancelConfirmTitle">
-                                        Konfirmasi Pembatalan
-                                    </h2>
-
-                                    <p>
-                                        Apakah kamu yakin ingin membatalkan pesanan ini?
-                                    </p>
-
-                                    <!-- PERINGATAN PENGEMBALIAN DANA -->
-                                    {% if rental.payment_status == 'Lunas' %}
-                                        <p class="cancel-modal-warning">
-                                            Pengembalian dana harus dikoordinasikan
-                                            dengan admin.
-                                        </p>
-                                    {% endif %}
-
-                                    <!-- TOMBOL AKSI KONFIRMASI -->
-                                    <div class="cancel-modal-actions">
-                                        <button
-                                            type="button"
-                                            class="cancel-modal-btn cancel-modal-back"
-                                            onclick="tutupModalPembatalan()">
-                                            Kembali
-                                        </button>
-
-                                        <button
-                                            type="button"
-                                            class="cancel-modal-btn cancel-modal-continue"
-                                            onclick="bukaAlasanPembatalan()">
-                                            Lanjutkan
-                                        </button>
-                                    </div>
-
+                                class="cancel-modal"
+                                role="dialog"
+                                aria-modal="true"
+                                aria-labelledby="cancelConfirmTitle">
+                            
+                                <!-- IKON KONFIRMASI -->
+                                <div class="cancel-modal-icon">
+                                    <i class="fa-solid fa-circle-exclamation"></i>
                                 </div>
 
-                            </div>
+                                <h2 id="cancelConfirmTitle">
+                                    Konfirmasi Pembatalan
+                                </h2>
 
-                            <!-- BENTUK ALASAN PEMBATALAN -->
-                            <div
-                                class="cancel-modal-overlay"
-                                id="cancelReasonModal"
-                                aria-hidden="true">
+                                <p>
+                                    Apakah kamu yakin ingin membatalkan pesanan ini?
+                                </p>
 
-                                <div
-                                    class="cancel-modal cancel-reason-modal"
-                                    role="dialog"
-                                    aria-modal="true"
-                                    aria-labelledby="cancelReasonTitle">
-
-                                    <!-- IKON ALASAN PEMBATALAN -->
-                                    <div class="cancel-modal-icon">
-                                        <i class="fa-solid fa-pen-to-square"></i>
-                                    </div>
-
-                                    <h2 id="cancelReasonTitle">
-                                        Alasan Pembatalan
-                                    </h2>
-
-                                    <p>
-                                        Beri tahu kami alasan kamu membatalkan pesanan ini.
+                                <!-- PERINGATAN PENGEMBALIAN DANA -->
+                                {% if rental.payment_status == 'Lunas' %}
+                                    <p class="cancel-modal-warning">
+                                        Pengembalian dana harus dikoordinasikan
+                                        dengan admin.
                                     </p>
+                                {% endif %}
 
-                                    <!-- FORMULIR ALASAN PEMBATALAN -->
-                                    <form
-                                        method="POST"
-                                        action="{{ url_for('main.batalkan_pesanan_user', rental_id=rental.id ) }}"
-                                        id="cancelReasonForm">
+                                <!-- TOMBOL AKSI KONFIRMASI -->
+                                <div class="cancel-modal-actions">
+                                    <button
+                                        type="button"
+                                        class="cancel-modal-btn cancel-modal-back"
+                                        onclick="tutupModalPembatalan()">
+                                        Kembali
+                                    </button>
 
-                                        <label for="cancellation_reason">
-                                            Alasan pembatalan
-                                        </label>
-
-                                        <select
-                                            id="cancellation_reason"
-                                            name="cancellation_reason"
-                                            required
-                                        >
-                                            <option value="" selected disabled>
-                                                Pilih alasan pembatalan
-                                            </option>
-
-                                            {% for alasan in alasan_pembatalan %}
-                                                <option value="{{ alasan }}">
-                                                    {{ alasan }}
-                                                </option>
-                                            {% endfor %}
-                                        </select>
-
-                                        <small class="cancel-reason-hint">
-                                            Silakan pilih alasan yang paling sesuai.
-                                        </small>
-
-                                        <!-- TOMBOL AKSI FORMULIR -->
-                                        <div class="cancel-modal-actions">
-                                            <button
-                                                type="button"
-                                                class="cancel-modal-btn cancel-modal-back"
-                                                onclick="kembaliKeKonfirmasi()">
-                                                Kembali
-                                            </button>
-
-                                            <button
-                                                type="submit"
-                                                class="cancel-modal-btn cancel-modal-submit">
-                                                Kirim Pembatalan
-                                            </button>
-                                        </div>
-
-                                    </form>
-
+                                    <button
+                                        type="button"
+                                        class="cancel-modal-btn cancel-modal-continue"
+                                        onclick="bukaAlasanPembatalan()">
+                                        Lanjutkan
+                                    </button>
                                 </div>
 
                             </div>
 
                         </div>
 
-                    </div>
+                        <!-- BENTUK ALASAN PEMBATALAN -->
+                        <div
+                            class="cancel-modal-overlay"
+                            id="cancelReasonModal"
+                            aria-hidden="true">
 
-                    {% endif %}
+                            <div
+                                class="cancel-modal cancel-reason-modal"
+                                role="dialog"
+                                aria-modal="true"
+                                aria-labelledby="cancelReasonTitle">
+
+                                <!-- IKON ALASAN PEMBATALAN -->
+                                <div class="cancel-modal-icon">
+                                    <i class="fa-solid fa-pen-to-square"></i>
+                                </div>
+
+                                <h2 id="cancelReasonTitle">
+                                    Alasan Pembatalan
+                                </h2>
+
+                                <p>
+                                    Beri tahu kami alasan kamu membatalkan pesanan ini.
+                                </p>
+
+                                <!-- FORMULIR ALASAN PEMBATALAN -->
+                                <form
+                                    method="POST"
+                                    action="{{ url_for('main.batalkan_pesanan_user', rental_id=rental.id ) }}"
+                                    id="cancelReasonForm">
+
+                                    <label for="cancellation_reason">
+                                        Alasan pembatalan
+                                    </label>
+
+                                    <select
+                                        id="cancellation_reason"
+                                        name="cancellation_reason"
+                                        required
+                                    >
+                                        <option value="" selected disabled>
+                                            Pilih alasan pembatalan
+                                        </option>
+
+                                        {% for alasan in alasan_pembatalan %}
+                                            <option value="{{ alasan }}">
+                                                {{ alasan }}
+                                            </option>
+                                        {% endfor %}
+                                    </select>
+
+                                    <small class="cancel-reason-hint">
+                                        Silakan pilih alasan yang paling sesuai.
+                                    </small>
+
+                                    <!-- TOMBOL AKSI FORMULIR -->
+                                    <div class="cancel-modal-actions">
+                                        <button
+                                            type="button"
+                                            class="cancel-modal-btn cancel-modal-back"
+                                            onclick="kembaliKeKonfirmasi()">
+                                            Kembali
+                                        </button>
+
+                                        <button
+                                            type="submit"
+                                            class="cancel-modal-btn cancel-modal-submit">
+                                            Kirim Pembatalan
+                                        </button>
+                                    </div>
+
+                                </form>
+
+                            </div>
+
+                        </div>
+                        
+
+                    </div>
 
                     <!-- HUBUNGI ADMIN JIKA ADA PERTANYAAN -->
                     <div class="order-admin-contact-wrapper">
@@ -707,7 +959,7 @@ orders-page
             bukaModalPembatalan();
         }
 
-        // Menutup modal ketika area gelap di luar modal diklik.        document.querySelectorAll('.cancel-modal-overlay').forEach(function (overlay) {
+        // Menutup modal ketika area gelap di luar modal diklik.
         document.querySelectorAll('.cancel-modal-overlay').forEach(function (overlay) {
             overlay.addEventListener('click', function (event) {
                 if (event.target === overlay) {
@@ -716,6 +968,82 @@ orders-page
                 }
             });
         });
+
+        // Membuka modal rating dan review.
+        function bukaModalReview() {
+            const modal = document.getElementById('reviewModal');
+
+            if (modal) {
+                modal.classList.add('active');
+                modal.setAttribute('aria-hidden', 'false');
+            }
+        }
+
+        // Menutup modal rating dan review.
+        function tutupModalReview() {
+            const modal = document.getElementById('reviewModal');
+
+            if (modal) {
+                modal.classList.remove('active');
+                modal.setAttribute('aria-hidden', 'true');
+            }
+        }
+
+        // Menutup modal rating ketika area luar diklik.
+        document.getElementById('reviewModal')?.addEventListener('click', function (event) {
+            if (event.target === this) {
+                tutupModalReview();
+            }
+        });
+
+        // Mengatur interaksi pemilihan bintang rating dan review.
+        document.querySelectorAll('.review-stars[data-rating-target]').forEach(function (container) {
+            const target = container.dataset.ratingTarget;
+            const stars = container.querySelectorAll('.review-star');
+
+            const input = document.querySelector(
+                target === 'rating' ? '#review-rating' : '#review-rating-driver'
+            );
+
+            const hint = document.querySelector(
+                `[data-rating-hint="${target}"]`
+            );
+
+            // Memuat rating lama ketika modal dibuka.
+            const initialRating = Number(container.dataset.initialRating || 0);
+
+            function tampilkanRating(rating) {
+                input.value = rating > 0 ? rating : '';
+
+                stars.forEach(function (star) {
+                    const nilai = Number(star.dataset.value);
+                    const selected = nilai <= rating;
+
+                    star.classList.toggle('is-selected', selected);
+                    star.setAttribute(
+                        'aria-checked',
+                        nilai === rating ? 'true' : 'false'
+                    );
+                });
+
+                if (hint && rating > 0) {
+                    hint.textContent = `${rating} dari 5 bintang`;
+                } else if (hint) {
+                    hint.textContent = 'Pilih rating sopir';
+                }
+            }
+
+            // Menampilkan bintang sesuai rating tersimpan.
+            tampilkanRating(initialRating);
+
+            // Memungkinkan rating lama diubah.
+            stars.forEach(function (star) {
+                star.addEventListener('click', function () {
+                    tampilkanRating(Number(this.dataset.value));
+                });
+            });
+        });
+
 
     </script>
     

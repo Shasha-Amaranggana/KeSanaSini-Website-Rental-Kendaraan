@@ -1,71 +1,164 @@
 {# =========================================================
-   Halaman Kelola Admin (Super Admin).
-   Kiri: daftar admin + pencarian. Kanan: detail & ubah status akun.
-   Data dari AdminListView: pagination, keyword, selected.
+   Admin Control Center (Super Admin) - UI baru (Gambar 2.3 / 2.4).
+   Hanya "Daftar Administrator" dan "Aktivitas Administrator" yang bisa di-scroll.
+   Klik baris = pilih admin (oranye). Tombol ">" = popup Detail & Edit (#detail).
    ========================================================= #}
 {% extends 'admin/base_admin.html' %}
-{% from 'admin/_macros_pengguna.html' import avatar, field, pager, status_form, switch_script %}
+{% from 'admin/_macros_pengguna.html' import avatar, date_input, form_script, switch_script %}
 
 {% block title %}Admin{% endblock %}
 
-{% block content %}
-<div class="kp kp-grid-2">
-
-    <!-- ===== PANEL 1: DAFTAR ADMIN ===== -->
-    <section class="kp-card">
-        <h2>Daftar Admin</h2>
-        <a href="{{ url_for('kelola_admin.tambah') }}" class="kp-btn small">+ Tambah Admin</a>
-
-        {# Pencarian lewat GET (?q=) agar kata kunci tampil di URL #}
-        <form class="kp-search" method="get" action="{{ url_for('kelola_admin.daftar') }}">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input type="text" name="q" value="{{ keyword }}" placeholder="Cari admin berdasarkan ID, nama, ..." autocomplete="off">
-        </form>
-
-        <table class="kp-table">
-            <thead><tr><th>ID Admin</th><th>Nama</th><th>Status</th></tr></thead>
-            <tbody>
-            {% for a in pagination.items %}
-                {# Link baris: memilih admin (id) sambil mempertahankan halaman & kata kunci #}
-                {% set link = url_for('kelola_admin.daftar', id=a.id, page=pagination.page, q=keyword or None) %}
-                {# Baris admin terpilih diberi kelas "selected" #}
-                <tr class="{{ 'selected' if selected and selected.id == a.id }}">
-                    <td><a href="{{ link }}">#{{ a.code }}</a></td>
-                    <td><a href="{{ link }}">{{ a.name }}</a></td>
-                    <td><a href="{{ link }}">
-                        {% if a.is_active %}<span class="kp-badge on">Aktif</span>
-                        {% else %}<span class="kp-badge off">Tidak Aktif</span>{% endif %}
-                    </a></td>
-                </tr>
-            {% else %}
-                {# Tampil jika hasil pencarian kosong #}
-                <tr><td colspan="3" class="kp-empty">Admin tidak ditemukan</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-
-        {{ pager(pagination, 'kelola_admin.daftar', keyword, selected) }}
-    </section>
-
-    <!-- ===== PANEL 2: DETAIL & EDIT ADMIN ===== -->
-    {# Menampilkan data admin terpilih (read-only); "-" jika belum ada yang dipilih #}
-    <section class="kp-card">
-        <h2>Detail &amp; Edit Admin</h2>
-        <div class="kp-code">#{{ selected.code if selected else '-' }}</div>
-
-        <div class="kp-profile">{{ avatar(selected.avatar_path if selected else None) }}</div>
-
-        {{ field('Nama', selected.name if selected else '') }}
-        {{ field('No.KTP', selected.ktp_number if selected else '') }}
-        {{ field('No.SIM', selected.sim_number if selected else '') }}
-        {{ field('No. Telepon', selected.phone if selected else '') }}
-        {{ field('Email', selected.email if selected else '') }}
-
-        {# Saklar status akun; dikirim ke AdminStatusView (route ubah_status) #}
-        {{ status_form(selected, url_for('kelola_admin.ubah_status', user_id=selected.id) if selected else '#', pagination, keyword) }}
-    </section>
-</div>
+{% block css %}
+<style>
+    /* Tampilan sederhana: tanpa tinggi terkunci & tanpa area scroll; halaman mengalir dan di-scroll biasa */
+    .kp-page { height:auto !important; min-height:0 !important; }
+    .kp-lower { display:grid; grid-template-columns:1.7fr 1fr; gap:14px; align-items:start; flex:none !important; }
+    .kp-lower > .kp-fill, .kp-right > .kp-fill { contain:none !important; flex:none !important; height:auto !important; min-height:0 !important; }
+    .kp-scroll { height:auto !important; max-height:none !important; overflow:visible !important; padding-right:0; }
+    @media (max-width:1000px) { .kp-lower { grid-template-columns:1fr; } }
+</style>
 {% endblock %}
 
-{# JS label Aktif/Tidak Aktif pada saklar #}
-{% block scripts %}{{ switch_script() }}{% endblock %}
+{% block content %}
+{% set inactive_admins = total_admins - active_admins %}
+{% set pct = (active_admins * 100 / total_admins) if total_admins else 0 %}
+<div class="kp kp-page kp-auto">
+
+    <div class="kp-head">
+        <div><h1>Admin Control Center</h1><small>Kelola akun, peran, dan hak akses administrator</small></div>
+        <a href="{{ url_for('kelola_admin.tambah') }}" class="kp-btn"><i class="fa-solid fa-plus"></i> Tambah Admin</a>
+    </div>
+
+    <!-- ===== KARTU RINGKASAN ===== -->
+    <div class="kp-stats3">
+        <div class="kp-card kp-donut-card">
+            <div class="kp-donut" style="background:conic-gradient(#22A55B 0 {{ pct }}%, #F04848 0)"><span>{{ total_admins }}<small>Total</small></span></div>
+            <div class="kp-legend">
+                <b>Status Admin</b>
+                <span><i class="dot g"></i>Aktif <b>{{ active_admins }}</b> ({{ pct | round(1) }}%)</span>
+                <span><i class="dot r"></i>Tidak Aktif <b>{{ inactive_admins }}</b> ({{ (100 - pct) | round(1) if total_admins else 0 }}%)</span>
+            </div>
+        </div>
+        <div class="kp-card kp-stat"><i class="fa-solid fa-users"></i><small>Total Admin</small><b>{{ total_admins }}</b><small>Semua akun administrator</small></div>
+        <div class="kp-card kp-stat"><i class="fa-solid fa-shield-halved"></i><small>Admin Aktif</small><b>{{ active_admins }}</b><small>Akun dalam kondisi aktif</small></div>
+    </div>
+
+    <div class="kp-lower">
+        <!-- ===== DAFTAR ADMINISTRATOR (scroll) ===== -->
+        <section class="kp-card kp-fill">
+            <h2>Daftar Administrator</h2>
+            <form class="kp-search" method="get" action="{{ url_for('kelola_admin.daftar') }}">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" name="q" value="{{ keyword }}" placeholder="Cari admin atau ID..." autocomplete="off">
+            </form>
+            <div class="kp-adm-row kp-adm-th"><span>Nama</span><span>ID Admin</span><span>Peran</span><span>Status</span><span>Aksi</span></div>
+            <div class="kp-scroll">
+            {% for a in admins %}
+                {% set sel = selected and selected.id == a.id %}
+                <div class="kp-adm-row {{ 'sel' if sel }}">
+                    <a class="kp-adm-name" href="{{ url_for('kelola_admin.daftar', id=a.id, q=keyword or None) }}">
+                        {% set a_photo = avatar_url(a) %}{% if a_photo %}<span class="kp-ini kp-ini-img"><img src="{{ a_photo }}" alt="{{ a.name }}"></span>{% else %}<span class="kp-ini">{{ (a.name.split() | map('first') | join)[:2] | upper }}</span>{% endif %}{{ a.name }}
+                    </a>
+                    <span>{{ a.code }}</span>
+                    <span>{% if a.role == 'superadmin' %}<span class="kp-role sa"><i class="fa-solid fa-crown"></i> Super Admin</span>{% else %}<span class="kp-role"><i class="fa-regular fa-user"></i> Admin</span>{% endif %}</span>
+                    <span class="kp-pill {{ 'on' if a.is_active else 'off' }}">{{ 'Aktif' if a.is_active else 'Tidak Aktif' }}</span>
+                    <a class="kp-go-btn" title="Detail & Edit" href="{{ url_for('kelola_admin.daftar', id=a.id, q=keyword or None) }}#detail"><i class="fa-solid fa-chevron-right"></i></a>
+                </div>
+            {% else %}
+                <div class="kp-empty">Admin tidak ditemukan</div>
+            {% endfor %}
+            </div>
+        </section>
+
+        <div class="kp-right">
+            <!-- ===== AKTIVITAS ADMINISTRATOR (scroll) ===== -->
+            <section class="kp-card kp-fill">
+                <h2>Aktivitas Administrator</h2>
+                <div class="kp-scroll">
+                {% for act in activities %}
+                    <div class="kp-act"><i class="dot g"></i>
+                        <div><b>Pesanan #{{ act.booking_code }}</b>
+                        <small>{{ act.old or 'Baru' }} → {{ act.new }} · {{ act.time.strftime('%d/%m/%Y %H:%M') }}</small></div>
+                    </div>
+                {% else %}
+                    <div class="kp-empty">Belum ada aktivitas</div>
+                {% endfor %}
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
+
+{% if selected %}
+{% set is_me = selected.id == session.get('user_id') %}
+<!-- ===== POPUP DETAIL & EDIT ADMIN (Super Admin dapat mengubah SEMUA data) ===== -->
+<div class="kp kp-modal" id="detail">
+    <div class="kp-card kpx-edit">
+        <h2>Detail &amp; Edit Admin</h2>
+        <div class="kp-code">#{{ selected.code }}</div>
+
+        {% if edit_errors %}
+        <ul class="kp-errors">{% for e in edit_errors %}<li>{{ e }}</li>{% endfor %}</ul>
+        {% endif %}
+
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('kelola_admin.ubah_data', user_id=selected.id) }}">
+            <input type="hidden" name="q" value="{{ keyword }}">
+
+            <div class="kp-profile" style="justify-content:center;flex-direction:column">
+                <div id="editAvatar">{{ avatar(selected.avatar_path) }}</div>
+                <label class="kp-btn outline small">Ganti Foto Profil
+                    <input type="file" name="foto_profil" accept="image/png,image/jpeg,image/webp" data-preview="editAvatar" hidden>
+                </label>
+            </div>
+
+            <div class="kpx-grid">
+                <div class="kpx-f"><label>Nama</label><input type="text" name="name" value="{{ selected.name }}" required></div>
+                <div class="kpx-f"><label>Email</label><input type="email" name="email" value="{{ selected.email }}" required></div>
+                <div class="kpx-f"><label>No. Telepon</label><input type="tel" name="phone" value="{{ selected.phone }}" required></div>
+                <div class="kpx-f"><label>No. Darurat</label><input type="tel" name="emergency_phone" value="{{ selected.emergency_phone }}" maxlength="20" required></div>
+                <div class="kpx-f"><label>Tanggal Lahir</label>{{ date_input('birth_date', selected.birth_date.strftime('%d-%m-%Y') if selected.birth_date else '') }}</div>
+                <div class="kpx-f"><label>Jenis Kelamin</label>
+                    <select name="gender" required>
+                        <option value="Laki-laki" {{ 'selected' if selected.gender == 'Laki-laki' }}>Laki-laki</option>
+                        <option value="Perempuan" {{ 'selected' if selected.gender == 'Perempuan' }}>Perempuan</option>
+                        {% if selected.gender not in ('Laki-laki', 'Perempuan') %}<option value="" selected disabled>Pilih</option>{% endif %}
+                    </select>
+                </div>
+                <div class="kpx-f"><label>No.KTP</label><input type="text" name="ktp_number" value="{{ selected.ktp_number or '' }}" maxlength="20" placeholder="-"></div>
+                <div class="kpx-f"><label>No.SIM</label><input type="text" name="sim_number" value="{{ selected.sim_number or '' }}" maxlength="20" placeholder="-"></div>
+                <div class="kpx-f"><label>Foto KTP</label><input type="file" name="ktp_file" accept="image/png,image/jpeg,image/webp" class="kpx-file">
+                    {% if selected.ktp_file %}<a class="kpx-link" target="_blank" href="{{ url_for('static', filename='uploads/dokumen_akun/' ~ selected.ktp_file) }}">Lihat KTP saat ini</a>{% endif %}</div>
+                <div class="kpx-f"><label>Foto SIM</label><input type="file" name="sim_file" accept="image/png,image/jpeg,image/webp" class="kpx-file">
+                    {% if selected.sim_file %}<a class="kpx-link" target="_blank" href="{{ url_for('static', filename='uploads/dokumen_akun/' ~ selected.sim_file) }}">Lihat SIM saat ini</a>{% endif %}</div>
+                <div class="kpx-f"><label>Peran</label>
+                    {% if is_me %}<input type="hidden" name="role" value="{{ selected.role }}">{% endif %}
+                    <select name="role" {{ 'disabled' if is_me }}>
+                        <option value="admin" {{ 'selected' if selected.role == 'admin' }}>Admin</option>
+                        <option value="superadmin" {{ 'selected' if selected.role == 'superadmin' }}>Super Admin</option>
+                    </select>
+                </div>
+                <div class="kpx-f"><label>Password Baru</label><input type="password" name="new_password" placeholder="Kosongkan jika tidak diganti" autocomplete="new-password"></div>
+            </div>
+
+            <div class="kp-status">
+                <span>Status Akun</span>
+                {% if is_me %}<input type="hidden" name="is_active" value="1">{% endif %}
+                <label class="kp-switch">
+                    <input type="checkbox" name="is_active" value="1" {{ 'checked' if selected.is_active }} {{ 'disabled' if is_me }}>
+                    <span class="kp-slider"></span>
+                </label>
+                {% if selected.is_active %}<b class="kp-state on">Aktif</b>{% else %}<b class="kp-state off">Tidak Aktif</b>{% endif %}
+            </div>
+            <small class="kp-hint">Nonaktifkan untuk membatasi akses rental</small>
+
+            <div class="kp-actions">
+                <a href="{{ url_for('kelola_admin.daftar', id=selected.id, q=keyword or None) }}" class="kp-btn outline" style="margin-right:8px">Tutup</a>
+                <button type="submit" class="kp-btn">Simpan Perubahan</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}{{ switch_script() }}{{ form_script() }}{% endblock %}
