@@ -4,10 +4,11 @@
 #     ⤷ Mengatur URL atau halaman yang dapat diakses pengguna.
 #     ⤷ Menghubungkan halaman HTML dengan data dari models.py.
 #     ⤷ Memproses formulir, memvalidasi input, dan mengelola session.
-#     ⤷ Menjalankan proses pemesanan, pembayaran, pembatalan,
-#       pengelolaan akun, serta notifikasi.
+#     ⤷ Menjalankan proses pemesanan, pembayaran, pembatalan, pengelolaan akun, serta notifikasi.
 #     ⤷ Menggunakan Flask Blueprint untuk mengelompokkan route.
 # ═════════════════════════════════════════════════════════════
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   IMPORT LIBRARY DAN MODEL
@@ -28,6 +29,9 @@ from werkzeug.utils import secure_filename
 from werkzeug.datastructures import MultiDict
 # Mengimpor wraps untuk mempertahankan informasi fungsi decorator.
 from functools import wraps
+
+# ABC dan abstractmethod untuk abstract class dan interface.
+from abc import ABC, abstractmethod
 # Mengimpor database dan OAuth dari aplikasi.
 from app import db, oauth
 # Mengelola token bertanda tangan dan memeriksa masa berlakunya.
@@ -43,11 +47,15 @@ from email.message import EmailMessage
 # Mengamankan teks HTML dari karakter yang berpotensi berbahaya.
 from html import escape
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   MEMBUAT BLUEPRINT
 # ═════════════════════════════════════════════════════════════
 # Blueprint digunakan untuk mengelompokkan route utama website.
 bp = Blueprint('main', __name__)
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   PEMERIKSAAN NOTIFIKASI OTOMATIS
@@ -72,6 +80,8 @@ def periksa_notifikasi_otomatis():
             'Gagal memproses notifikasi otomatis KeSanaSini.'
         )
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   KONSTANTA DAN FUNGSI PENGATURAN WAKTU
 # ═════════════════════════════════════════════════════════════
@@ -81,7 +91,6 @@ BULAN_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli',
 
 # Minimal waktu antara pemesanan dan pengambilan kendaraan adalah 25 jam.
 MINIMUM_JAM_SEBELUM_PENGAMBILAN = 25
-
 
 # Menghasilkan waktu paling awal kendaraan boleh diambil.
 def waktu_minimum_pengambilan():
@@ -120,6 +129,8 @@ def parse_waktu_pengambilan(tanggal, jam):
     except (TypeError, ValueError):
         return None
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   FILTER TEMPLATE
 # ═════════════════════════════════════════════════════════════
@@ -137,6 +148,16 @@ def tanggal_id(value):
         return '-'
     return f"{value.day:02d} {BULAN_ID[value.month - 1]} {value.year}"
 
+
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+#
+#                                                   PENGATURAN USER
+#
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+
 # ═════════════════════════════════════════════════════════════
 #   HALAMAN OPENING
 # ═════════════════════════════════════════════════════════════
@@ -144,6 +165,8 @@ def tanggal_id(value):
 @bp.route('/')
 def welcome():
     return render_template('welcome.html')
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   HALAMAN UTAMA USER
@@ -173,6 +196,8 @@ def index():
         current_date=current_date,
         current_time=current_time
     )
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   HALAMAN PENCARIAN KENDARAAN
@@ -299,6 +324,8 @@ def hasil_pencarian():
         vehicle_type=vehicle_type
     )
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   DETAIL KENDARAAN DAN ULASAN
 # ═════════════════════════════════════════════════════════════
@@ -405,6 +432,8 @@ def semua_ulasan(vehicle_id):
 
     return redirect(url_for('main.detail_kendaraan', vehicle_id=vehicle.id, ulasan=1, star=star))
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   KONSTANTA FORMULIR PENYEWAAN
 # ═════════════════════════════════════════════════════════════
@@ -420,6 +449,8 @@ ALASAN_PEMBATALAN_USER = [
     'Pesanan dibuat secara tidak sengaja.',
     'Alasan lainnya (Berubah pikiran, rencana perjalanan berubah atau dibatalkan, dan lainnya).'
 ]
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   FUNGSI BANTUAN PEMBATALAN DAN DOKUMEN
@@ -454,6 +485,7 @@ def _rental_sudah_dibayar(rental, status_sebelum=None):
         or status in status_yang_menandakan_pembayaran
         or riwayat_pernah_bayar
     )
+
 
 # [OOP - ENKAPSULASI QUERY OBJEK]
 # Mengambil pengajuan pembatalan pelanggan yang masih menunggu keputusan admin.
@@ -501,6 +533,47 @@ def _catat_pembatalan_admin_berbayar(
     db.session.add(pembatalan)
     return pembatalan
 
+
+# [OOP - ENKAPSULASI]
+# Membatalkan pesanan langsung oleh admin, termasuk pembatalan pesanan yang sudah dibayar.
+# Jika pesanan sudah dibayar, catatan refund akan dibuat agar admin dapat memproses pengembalian dana.
+def _batalkan_oleh_admin(rental, reason):
+    """Satu-satunya pintu pembatalan langsung oleh admin."""
+    reason = (reason or '').strip()[:500]
+    rental.cancellation_reason = (
+        reason or rental.cancellation_reason or 'Dibatalkan oleh Admin.'
+    )
+    sudah_dibayar = _rental_sudah_dibayar(rental, rental.status)
+
+    old_status = rental.change_status(Rental.STATUS_BATAL)
+    if not old_status:
+        return False
+
+    waktu_batal = (
+        rental.status_history[-1].changed_at
+        if rental.status_history else datetime.now()
+    )
+    db.session.add(
+        Notification.status_changed(rental, old_status, cancelled_by='admin')
+    )
+
+    if sudah_dibayar:
+        _catat_pembatalan_admin_berbayar(
+            rental, rental.cancellation_reason, waktu_batal
+        )
+    elif not rental.latest_cancellation:
+        db.session.add(RentalCancellation(
+            rental_id=rental.id,
+            reason=rental.cancellation_reason,
+            initiated_by='admin',
+            status=RentalCancellation.STATUS_DIAJUKAN,
+            requested_at=waktu_batal,
+            cancelled_at=waktu_batal,
+            refund_amount=None
+        ))
+    return True
+
+
 # Memvalidasi dan menyimpan dokumen KTP atau SIM ke folder dokumen.
 # Nama file diamankan sebelum digunakan untuk penyimpanan.
 def _save_document(file_storage, booking_code, kind):
@@ -518,8 +591,10 @@ def _save_document(file_storage, booking_code, kind):
     file_storage.save(os.path.join(folder, filename))
     return filename
 
+
 # Menghubungkan KTP/SIM dari Kelola Akun ke Form Sewa
 ACCOUNT_DOC_FOLDER = os.path.join('static', 'uploads', 'dokumen_akun')
+
 
 def _account_doc_exists(filename):
     """True kalau user punya dokumen di Kelola Akun dan file-nya benar-benar ada."""
@@ -527,6 +602,7 @@ def _account_doc_exists(filename):
         return False
     path = os.path.join(current_app.root_path, ACCOUNT_DOC_FOLDER, filename)
     return os.path.exists(path)
+
 
 def _copy_account_document(account_file, booking_code, kind):
     """Salin KTP/SIM dari Kelola Akun ke dokumen pesanan. Return nama file baru."""
@@ -541,6 +617,8 @@ def _copy_account_document(account_file, booking_code, kind):
     filename = secure_filename(f"{booking_code}_{kind}.{ext}")
     shutil.copyfile(src, os.path.join(folder, filename))
     return filename
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   FORM DAN PROSES PEMESANAN KENDARAAN
@@ -725,6 +803,8 @@ def pesanan():
 
     return redirect(url_for('main.pembayaran', rental_id=rental.id))
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   PEMBATALAN OTOMATIS PESANAN
 # ═════════════════════════════════════════════════════════════
@@ -751,7 +831,21 @@ def batalkan_pesanan_kedaluwarsa(rental, commit=True):
             'Dibatalkan otomatis karena pembayaran melewati batas waktu 24 jam.'
         )
 
-    rental.change_status(Rental.STATUS_BATAL)
+    old_status = rental.change_status(Rental.STATUS_BATAL)
+
+    # Simpan timeline pembatalan otomatis agar Detail Pesanan menampilkan
+    # Pembatalan Diajukan beserta waktu kejadian, meskipun belum ada refund.
+    existing_cancellation = rental.latest_cancellation
+    if not existing_cancellation:
+        db.session.add(RentalCancellation(
+            rental_id=rental.id,
+            reason=rental.cancellation_reason,
+            initiated_by='system',
+            status=RentalCancellation.STATUS_DIAJUKAN,
+            requested_at=datetime.now(),
+            cancelled_at=datetime.now(),
+            refund_amount=None
+        ))
 
     # Pastikan notifikasi pembatalan tidak dibuat berulang.
     sudah_ada = Notification.query.filter_by(
@@ -772,6 +866,8 @@ def batalkan_pesanan_kedaluwarsa(rental, commit=True):
 
     return True
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   HALAMAN PEMBAYARAN
 # ═════════════════════════════════════════════════════════════
@@ -791,7 +887,21 @@ def batalkan_pesanan_tidak_diambil(rental, commit=True):
             'hingga masa sewa berakhir.'
         )
 
-    rental.change_status(Rental.STATUS_BATAL)
+    old_status = rental.change_status(Rental.STATUS_BATAL)
+
+    # Pesanan sudah dibayar: pembatalan otomatis tetap memerlukan refund.
+    # Catat aktor system agar timeline tidak salah menyebut Admin sebagai pengaju.
+    existing_cancellation = rental.latest_cancellation
+    if not existing_cancellation or not existing_cancellation.needs_refund:
+        db.session.add(RentalCancellation(
+            rental_id=rental.id,
+            reason=rental.cancellation_reason,
+            initiated_by='system',
+            status=RentalCancellation.STATUS_MENUNGGU_REFUND,
+            requested_at=datetime.now(),
+            cancelled_at=datetime.now(),
+            refund_amount=rental.total_price
+        ))
 
     # Cegah notifikasi ganda.
     sudah_ada = Notification.query.filter_by(
@@ -865,6 +975,8 @@ def status_pembayaran(rental_id):
     rental = Rental.query.get_or_404(rental_id)
     return jsonify(paid=(rental.payment_status == 'Lunas'))
 
+
+
 # ═════════════════════════════════════════════════════════════
 #   KONFIRMASI PEMBAYARAN BERHASIL
 # ═════════════════════════════════════════════════════════════
@@ -897,12 +1009,10 @@ def pembayaran_sukses(rental_id):
     # Ubah status jika pembayaran masih menunggu dan belum kedaluwarsa.
     # Catat pembayaran saat pelanggan menyelesaikan pembayaran.
     if rental.status == Rental.STATUS_MENUNGGU_BAYAR:
-        rental.payment_status = 'Lunas'
-
-        rental.change_status(
-            Rental.STATUS_MENUNGGU_KONFIRMASI
-        )
-
+        # Pelanggan telah menyelesaikan pembayaran, tetapi Admin belum
+        # memverifikasi bukti/transaksi. Status baru Lunas setelah dikonfirmasi.
+        rental.payment_status = 'Menunggu Konfirmasi'
+        rental.change_status(Rental.STATUS_MENUNGGU_KONFIRMASI)
         db.session.commit()
 
     return render_template(
@@ -910,6 +1020,8 @@ def pembayaran_sukses(rental_id):
         rental=rental,
         user=user
     )
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   KELOLA AKUN PENGGUNA
@@ -1008,10 +1120,29 @@ def kelola_akun():
 
                     setattr(user, column, filename)
 
+            # Proses upload foto profil (disimpan di uploads/profil, sama seperti admin)
+            foto_baru = request.files.get('foto_profil')
+            foto_lama = None
+
+            if ProfileFileStore.has_file(foto_baru):
+                pesan_foto = ProfileFileStore.check_image(foto_baru, 'Foto profil')
+
+                if pesan_foto:
+                    flash(pesan_foto, 'error')
+                    return redirect(url_for('main.kelola_akun'))
+
+                foto_lama = user.profile_photo
+                user.profile_photo = ProfileFileStore.save(
+                    foto_baru, 'profil', f'user_{user.id}'
+                )
+
             db.session.commit()
 
-            # Perbarui nama yang disimpan dalam session
-            session['user_name'] = user.name
+            # Hapus foto profil lama setelah foto baru berhasil disimpan
+            if foto_lama:
+                ProfileFileStore.delete(foto_lama, 'profil')
+
+            # Perbarui nama yang disimpan dalam session            session['user_name'] = user.name
             session['user_email'] = user.email
 
             flash('Data akun berhasil disimpan.', 'success')
@@ -1038,6 +1169,8 @@ def kelola_akun():
         'user/halKelolaAkun.html',
         user=user
     )
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   KELOLA PESANAN PENGGUNA
@@ -1068,6 +1201,8 @@ def kelola_pesanan():
         user=user,
         pesanan=pesanan
     )
+
+
 
 # ═════════════════════════════════════════════════════════════
 #   PENGAJUAN PEMBATALAN PESANAN OLEH PENGGUNA
@@ -1161,9 +1296,109 @@ def batalkan_pesanan_user(rental_id):
         url_for('main.detail_pesanan', rental_id=rental.id)
     )
 
-# =========================================================
+
+
+# ═════════════════════════════════════════════════════════════
+#   REVIEW PESANAN YANG SUDAH SELESAI
+# ═════════════════════════════════════════════════════════════
+@bp.route('/detail-pesanan/<int:rental_id>/review', methods=['POST'])
+def kirim_review_pesanan(rental_id):
+    if 'user_id' not in session:
+        return redirect(url_for('main.login'))
+
+    user = User.query.get(session['user_id'])
+
+    if not user:
+        session.clear()
+        return redirect(url_for('main.login'))
+
+    rental = Rental.query.filter_by(
+        id=rental_id,
+        user_id=user.id
+    ).first_or_404()
+
+    # Review hanya dapat diberikan setelah pesanan selesai.
+    if rental.status != Rental.STATUS_SELESAI:
+        flash(
+            'Review hanya dapat diberikan setelah pesanan selesai.',
+            'error'
+        )
+        return redirect(
+            url_for('main.detail_pesanan', rental_id=rental.id)
+        )
+
+    # Ambil review sebelumnya untuk menentukan apakah membuat
+    # review baru atau memperbarui review yang sudah ada.
+    existing_review = Review.query.filter_by(
+        rental_id=rental.id,
+        user_id=user.id
+    ).first()
+
+    # Validasi rating kendaraan.
+    try:
+        rating = int(request.form.get('rating', '0'))
+    except (TypeError, ValueError):
+        rating = 0
+
+    if rating not in (1, 2, 3, 4, 5):
+        flash('Pilih rating kendaraan antara 1 sampai 5 bintang.', 'error')
+        return redirect(
+            url_for('main.detail_pesanan', rental_id=rental.id)
+        )
+
+    # Rating sopir hanya diperlukan jika pesanan menggunakan sopir.
+    rating_driver = None
+
+    if rental.driver_id is not None:
+        try:
+            rating_driver = int(
+                request.form.get('rating_driver', '0')
+            )
+        except (TypeError, ValueError):
+            rating_driver = 0
+
+        if rating_driver not in (1, 2, 3, 4, 5):
+            flash('Pilih rating sopir antara 1 sampai 5 bintang.', 'error')
+            return redirect(
+                url_for('main.detail_pesanan', rental_id=rental.id)
+            )
+
+    # Komentar hanya untuk kendaraan.
+    comment = (request.form.get('comment') or '').strip()
+
+    if existing_review:
+        # Perbarui review yang sudah ada.
+        existing_review.rating = rating
+        existing_review.rating_driver = rating_driver
+        existing_review.comment = comment or None
+
+        pesan_review = 'Review berhasil diperbarui.'
+    else:
+        # Buat review baru jika belum pernah mengisi.
+        review = Review(
+            user_id=user.id,
+            vehicle_id=rental.vehicle_id,
+            rental_id=rental.id,
+            rating=rating,
+            rating_driver=rating_driver,
+            comment=comment or None
+        )
+
+        db.session.add(review)
+        pesan_review = 'Terima kasih, review berhasil dikirim.'
+
+    db.session.commit()
+
+    flash(pesan_review, 'success')
+
+    return redirect(
+        url_for('main.detail_pesanan', rental_id=rental.id)
+    )
+
+
+# ═════════════════════════════════════════════════════════════
 #   HALAMAN DETAIL PESANAN
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/detail-pesanan/<int:rental_id>')
 def detail_pesanan(rental_id):
     # Membuat route untuk menampilkan detail pesanan berdasarkan ID rental.
@@ -1182,6 +1417,12 @@ def detail_pesanan(rental_id):
         id=rental_id,
         user_id=user.id
     ).first_or_404()
+
+    # Ambil ulasan yang sudah dikirim untuk pesanan ini.
+    review_existing = Review.query.filter_by(
+        rental_id=rental.id,
+        user_id=user.id
+    ).first()
 
     # [OOP - PEMANFAATAN PROPERTI ENKAPSULASI & ABSTRAKSI MODEL]
     # Mengambil objek RentalCancellation terbaru melalui properti enkapsulasi
@@ -1210,12 +1451,221 @@ def detail_pesanan(rental_id):
     cancellation_is_rejected = (
         cancellation.is_rejected if cancellation else False
     )
-    cancellation_steps = (
-        cancellation.timeline_steps if cancellation else []
+
+    # Keterangan pembatalan langsung tanpa proses refund.
+    alasan_lama = (rental.cancellation_reason or '').lower()
+
+    dibatalkan_otomatis = (
+        'otomatis' in alasan_lama
+        or 'melewati batas waktu pembayaran' in alasan_lama
     )
-    cancellation_completed_steps = (
-        cancellation.completed_steps_count if cancellation else 0
+
+    # Memeriksa pembatalan otomatis karena kendaraan tidak diambil.
+    dibatalkan_otomatis_tidak_diambil = (
+        rental.status == Rental.STATUS_BATAL
+        and (
+            'kendaraan tidak diambil' in alasan_lama
+            or 'kendaraan tidak segera diambil' in alasan_lama
+        )
     )
+
+    # Memeriksa pembatalan otomatis karena pembayaran melewati tenggat.
+    dibatalkan_otomatis_batas_pembayaran = (
+        rental.status == Rental.STATUS_BATAL
+        and (
+            'pembayaran melewati batas waktu' in alasan_lama
+            or 'melewati batas waktu pembayaran' in alasan_lama
+            or 'pembayaran melewati batas waktu 24 jam' in alasan_lama
+        )
+    )
+    
+
+    # Mengambil status pesanan sebelum pembatalan terakhir oleh admin.
+    status_sebelum_batal = next(
+        (
+            riwayat.old_status
+            for riwayat in reversed(rental.status_history)
+            if riwayat.new_status == Rental.STATUS_BATAL
+        ),
+        None
+    )
+
+    # =====================================================
+    # TIMELINE STATUS PEMBATALAN PESANAN
+    # Menampilkan pengajuan, persetujuan, dan pengembalian dana.
+    # =====================================================
+    cancellation_steps = []
+    cancellation_completed_steps = 0
+
+    if cancellation and cancellation.initiated_by == 'customer':
+
+        # TAHAP 1: PELANGGAN MENGAJUKAN PEMBATALAN.
+        cancellation_steps.append((
+            'fa-file-circle-plus',
+            'Pembatalan Diajukan',
+            cancellation.requested_at
+        ))
+
+        # PERMOHONAN PEMBATALAN DITOLAK ADMIN.
+        if cancellation.status == RentalCancellation.STATUS_DITOLAK:
+
+            cancellation_steps.append((
+                'fa-circle-xmark',
+                'Pembatalan Ditolak',
+                cancellation.rejected_at
+            ))
+
+            cancellation_completed_steps = 2
+
+        else:
+
+            # TAHAP 2: PERSETUJUAN PEMBATALAN.
+            if cancellation.status == RentalCancellation.STATUS_DIAJUKAN:
+
+                cancellation_steps.append((
+                    'fa-clock',
+                    'Menunggu Persetujuan',
+                    None
+                ))
+
+                cancellation_completed_steps = 1
+
+            else:
+
+                cancellation_steps.append((
+                    'fa-circle-check',
+                    'Pembatalan Disetujui',
+                    cancellation.approved_at
+                ))
+
+                cancellation_completed_steps = 2
+
+            # Memeriksa apakah pesanan membutuhkan refund.
+            perlu_refund = (
+                cancellation.refund_amount is not None
+                or rental.payment_status == 'Lunas'
+                or _rental_sudah_dibayar(rental)
+            )
+
+            # TAHAP 3: DANA DIKEMBALIKAN.
+            # Tetap tampil meskipun pembatalan masih diajukan.
+            if perlu_refund:
+
+                waktu_pengembalian = (
+                    cancellation.refunded_at
+                    if cancellation.status
+                    == RentalCancellation.STATUS_DANA_DIKEMBALIKAN
+                    else None
+                )
+
+                cancellation_steps.append((
+                    'fa-money-bill-transfer',
+                    'Dana Dikembalikan',
+                    waktu_pengembalian
+                ))
+
+                # Tahap refund selesai hanya setelah dana dikembalikan.
+                if (
+                    cancellation.status
+                    == RentalCancellation.STATUS_DANA_DIKEMBALIKAN
+                ):
+                    cancellation_completed_steps = 3
+
+    elif (
+        rental.status == Rental.STATUS_BATAL
+        and (rental.payment_status or 'Belum Lunas') == 'Belum Lunas'
+        and not dibatalkan_otomatis
+        and (
+            cancellation is None
+            or (
+                cancellation.initiated_by == 'admin'
+                and cancellation.refund_amount is None
+            )
+        )
+    ):
+
+        # TIMELINE PEMBATALAN LANGSUNG OLEH ADMIN TANPA REFUND.
+        waktu_batal = next(
+            (
+                riwayat.changed_at
+                for riwayat in reversed(rental.status_history)
+                if riwayat.new_status == Rental.STATUS_BATAL
+            ),
+            None
+        )
+
+        cancellation_steps = [(
+            'fa-file-circle-plus',
+            'Pembatalan Diajukan',
+            waktu_batal
+        )]
+
+        cancellation_completed_steps = 1
+
+    elif (
+        cancellation
+        and cancellation.initiated_by == 'admin'
+        and rental.status == Rental.STATUS_BATAL
+        and status_sebelum_batal in [
+            Rental.STATUS_MENUNGGU_KONFIRMASI,
+            Rental.STATUS_PENGAMBILAN
+        ]
+        and rental.payment_status in [
+            'Menunggu Konfirmasi',
+            'Lunas'
+        ]
+        and cancellation.refund_amount is not None
+    ):
+
+        # TIMELINE PEMBATALAN LANGSUNG OLEH ADMIN
+        # UNTUK PESANAN DENGAN PEMBAYARAN YANG PERLU DIREFUND.
+
+        waktu_batal = (
+            cancellation.cancelled_at
+            or next(
+                (
+                    riwayat.changed_at
+                    for riwayat in reversed(rental.status_history)
+                    if riwayat.new_status == Rental.STATUS_BATAL
+                ),
+                None
+            )
+        )
+
+        cancellation_steps = [
+            (
+                'fa-file-circle-plus',
+                'Pembatalan Diajukan',
+                waktu_batal
+            ),
+            (
+                'fa-money-bill-transfer',
+                'Dana Dikembalikan',
+                cancellation.refunded_at
+            )
+        ]
+
+        # Tahap pertama selesai ketika admin membatalkan pesanan.
+        # Tahap kedua selesai setelah dana benar-benar dikembalikan.
+        if (
+            cancellation.status
+            == RentalCancellation.STATUS_DANA_DIKEMBALIKAN
+            or cancellation.refunded_at is not None
+        ):
+            cancellation_completed_steps = 2
+        else:
+            cancellation_completed_steps = 1
+
+    else:
+
+        # Mempertahankan timeline pembatalan lainnya.
+        cancellation_steps = (
+            cancellation.timeline_steps if cancellation else []
+        )
+
+        cancellation_completed_steps = (
+            cancellation.completed_steps_count if cancellation else 0
+        )
 
     # =====================================================
     #   WAKTU PERUBAHAN STATUS PESANAN
@@ -1262,25 +1712,20 @@ def detail_pesanan(rental_id):
         )
     }
 
-    # Keterangan pembatalan langsung tanpa proses refund.
-    alasan_lama = (rental.cancellation_reason or '').lower()
-
-    dibatalkan_otomatis = (
-        'otomatis' in alasan_lama
-        or 'melewati batas waktu pembayaran' in alasan_lama
-    )
-
     return render_template(
         'user/halDetailPesanan.html',
         user=user,
         rental=rental,
         cancellation=cancellation,
+        review_existing=review_existing,
         cancellation_steps=cancellation_steps,
         cancellation_completed_steps=cancellation_completed_steps,
         cancellation_is_pending=cancellation_is_pending,
         cancellation_is_rejected=cancellation_is_rejected,
         timeline_times=timeline_times,
         dibatalkan_otomatis=dibatalkan_otomatis,
+        dibatalkan_otomatis_tidak_diambil=dibatalkan_otomatis_tidak_diambil,
+        dibatalkan_otomatis_batas_pembayaran=dibatalkan_otomatis_batas_pembayaran,
         alasan_pembatalan=ALASAN_PEMBATALAN_USER,
         current_step={
             Rental.STATUS_MENUNGGU_BAYAR: 0,
@@ -1293,9 +1738,10 @@ def detail_pesanan(rental_id):
         }.get(rental.status, 0)
     )
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 #   HALAMAN RIWAYAT PESANAN
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/riwayat-pesanan')
 def riwayat_pesanan():
     if 'user_id' not in session:
@@ -1333,9 +1779,9 @@ def riwayat_pesanan():
 #    (Notification.overdue_warning & Notification.return_reminder) untuk
 #    membuat objek notifikasi tanpa menyusun string pesan secara manual.
 # ---------------------------------------------------------
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 #   MEMERIKSA NOTIFIKASI YANG SUDAH ADA
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 def _notifikasi_sudah_ada(rental, category):
     """Memeriksa apakah kategori notifikasi sudah dibuat untuk pesanan."""
     return Notification.query.filter_by(
@@ -1344,49 +1790,50 @@ def _notifikasi_sudah_ada(rental, category):
         category=category,
     ).first() is not None
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 #   MEMERIKSA PENGINGAT DAN DENDA
-# =========================================================
-def periksa_pengingat_dan_denda(user_id=None):
-    """
-    Memeriksa pengingat pembayaran, pengembalian, dan denda.
-    Pengingat H-3 hari yang sudah ada tetap dipertahankan.
-    """
-    now = datetime.now()
-    today_start = datetime(
-        now.year,
-        now.month,
-        now.day
-    )
+# ═════════════════════════════════════════════════════════════
+# [OOP - ABSTRACT CLASS (TEMPLATE METHOD)]:
+# Kerangka pemeriksaan yang sama untuk semua aturan pengingat.
+# Turunan wajib mengisi select() dan handle().
+# Prinsip SOLID: Open/Closed (aturan baru = class baru) dan Liskov
+# (semua turunan bisa dipakai lewat ReminderRule).
+class ReminderRule(ABC):
 
-    jumlah_baru = 0
+    @abstractmethod
+    def select(self, user_id):
+        # Mengambil pesanan yang perlu diperiksa oleh aturan ini.
+        raise NotImplementedError
 
-    # =====================================================
-    # 1. PEMBAYARAN
-    #    H-1 jam, H-30 menit, dan pembatalan otomatis
-    # =====================================================
-    pembayaran_query = Rental.query.filter(
-        Rental.status == Rental.STATUS_MENUNGGU_BAYAR,
-        Rental.payment_status != 'Lunas',
-    )
+    @abstractmethod
+    def handle(self, rental, now):
+        # Memproses satu pesanan, mengembalikan jumlah notifikasi/perubahan baru.
+        raise NotImplementedError
 
-    if user_id is not None:
-        pembayaran_query = pembayaran_query.filter(
-            Rental.user_id == user_id
+    def run(self, user_id, now):
+        # Method konkret yang dipakai bersama oleh semua turunan.
+        return sum(self.handle(r, now) for r in self.select(user_id).all())
+
+
+# Aturan 1: pengingat pembayaran H-1 jam, H-30 menit, dan pembatalan otomatis.
+class PaymentReminderRule(ReminderRule):
+
+    def select(self, user_id):
+        query = Rental.query.filter(
+            Rental.status == Rental.STATUS_MENUNGGU_BAYAR,
+            Rental.payment_status != 'Lunas',
         )
+        if user_id is not None:
+            query = query.filter(Rental.user_id == user_id)
+        return query
 
-    for rental in pembayaran_query.all():
+    def handle(self, rental, now):
         deadline = rental.created_at + timedelta(hours=24)
 
         # Batalkan pesanan yang sudah melewati tenggat.
         if now >= deadline:
-            if batalkan_pesanan_kedaluwarsa(
-                rental,
-                commit=False
-            ):
-                jumlah_baru += 1
-
-            continue
+            return 1 if batalkan_pesanan_kedaluwarsa(rental, commit=False) else 0
 
         sisa = deadline - now
         kategori = None
@@ -1399,32 +1846,23 @@ def periksa_pengingat_dan_denda(user_id=None):
         elif timedelta(0) < sisa <= timedelta(minutes=30):
             kategori = Notification.CATEGORY_PAYMENT_30M
 
-        if (
-            kategori
-            and not _notifikasi_sudah_ada(rental, kategori)
-        ):
-            db.session.add(
-                Notification.payment_reminder(
-                    rental,
-                    kategori
-                )
-            )
-            jumlah_baru += 1
+        if kategori and not _notifikasi_sudah_ada(rental, kategori):
+            db.session.add(Notification.payment_reminder(rental, kategori))
+            return 1
+        return 0
 
-    # =====================================================
-    # 2. PENGEMBALIAN KENDARAAN
-    #    H-24 jam dan H-3 jam
-    # =====================================================
-    pemakaian_query = Rental.query.filter_by(
-        status=Rental.STATUS_DIPAKAI
-    )
 
-    if user_id is not None:
-        pemakaian_query = pemakaian_query.filter(
-            Rental.user_id == user_id
-        )
+# Aturan 2: pengingat pengembalian H-24 jam, H-3 jam, H-3 hari, dan denda terlambat.
+class ReturnReminderRule(ReminderRule):
 
-    for rental in pemakaian_query.all():
+    def select(self, user_id):
+        query = Rental.query.filter_by(status=Rental.STATUS_DIPAKAI)
+        if user_id is not None:
+            query = query.filter(Rental.user_id == user_id)
+        return query
+
+    def handle(self, rental, now):
+        jumlah = 0
         sisa = rental.return_deadline - now
 
         if sisa > timedelta(0):
@@ -1438,33 +1876,23 @@ def periksa_pengingat_dan_denda(user_id=None):
             elif timedelta(0) < sisa <= timedelta(hours=3):
                 kategori = Notification.CATEGORY_RETURN_3H
 
-            if (
-                kategori
-                and not _notifikasi_sudah_ada(rental, kategori)
-            ):
+            if kategori and not _notifikasi_sudah_ada(rental, kategori):
                 db.session.add(
-                    Notification.return_deadline_reminder(
-                        rental,
-                        kategori
-                    )
-                )
-                jumlah_baru += 1
+                    Notification.return_deadline_reminder(rental, kategori))
+                jumlah += 1
 
             # Pengingat lama H-3 hari tetap berjalan.
             if (
                 rental.is_due_soon
                 and not _notifikasi_sudah_ada(
-                    rental,
-                    Notification.CATEGORY_REMINDER
-                )
+                    rental, Notification.CATEGORY_REMINDER)
             ):
-                db.session.add(
-                    Notification.return_reminder(rental)
-                )
-                jumlah_baru += 1
+                db.session.add(Notification.return_reminder(rental))
+                jumlah += 1
 
         # Kendaraan belum dikembalikan setelah tenggat.
         elif rental.is_overdue:
+            today_start = datetime(now.year, now.month, now.day)
             sudah_ada_hari_ini = Notification.query.filter(
                 Notification.user_id == rental.user_id,
                 Notification.rental_id == rental.id,
@@ -1474,37 +1902,61 @@ def periksa_pengingat_dan_denda(user_id=None):
 
             # Pertahankan aturan lama: maksimal satu peringatan per hari.
             if not sudah_ada_hari_ini:
-                db.session.add(
-                    Notification.overdue_warning(rental)
-                )
-                jumlah_baru += 1
+                db.session.add(Notification.overdue_warning(rental))
+                jumlah += 1
 
-    # =====================================================
-    # 3. PESANAN SUDAH DIBAYAR TAPI TIDAK DIAMBIL
-    # =====================================================
-    belum_diambil_query = Rental.query.filter(
-        Rental.status.in_([
-            Rental.STATUS_MENUNGGU_KONFIRMASI,
-            Rental.STATUS_PENGAMBILAN,
-        ]),
-        Rental.end_date <= now.date(),
-    )
+        return jumlah
 
-    if user_id is not None:
-        belum_diambil_query = belum_diambil_query.filter(
-            Rental.user_id == user_id
+
+# Aturan 3: pesanan sudah dibayar tapi kendaraan tidak diambil.
+class PickupExpiredRule(ReminderRule):
+
+    def select(self, user_id):
+        query = Rental.query.filter(
+            Rental.status.in_([
+                Rental.STATUS_MENUNGGU_KONFIRMASI,
+                Rental.STATUS_PENGAMBILAN,
+            ]),
+            Rental.end_date <= datetime.now().date(),
         )
+        if user_id is not None:
+            query = query.filter(Rental.user_id == user_id)
+        return query
 
-    for rental in belum_diambil_query.all():
-        if batalkan_pesanan_tidak_diambil(rental, commit=False):
-            jumlah_baru += 1
+    def handle(self, rental, now):
+        return 1 if batalkan_pesanan_tidak_diambil(rental, commit=False) else 0
+
+
+# [SOLID - DEPENDENCY INVERSION]: layanan hanya tahu ReminderRule,
+# bukan isi tiap aturan. Aturan baru cukup ditambahkan ke daftar.
+class ReminderService:
+
+    def __init__(self, rules):
+        self._rules = list(rules)
+
+    def check(self, user_id=None):
+        now = datetime.now()
+        return sum(rule.run(user_id, now) for rule in self._rules)
+
+
+def periksa_pengingat_dan_denda(user_id=None):
+    """
+    Memeriksa pengingat pembayaran, pengembalian, dan denda.
+    Pengingat H-3 hari yang sudah ada tetap dipertahankan.
+    """
+    jumlah_baru = ReminderService([
+        PaymentReminderRule(),
+        ReturnReminderRule(),
+        PickupExpiredRule(),
+    ]).check(user_id)
 
     if jumlah_baru:
         db.session.commit()
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 # MEMBUKA NOTIFIKASI DAN MENANDAINYA SUDAH DIBACA
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/notifikasi')
 def notifikasi():
     if 'user_id' not in session:
@@ -1539,9 +1991,10 @@ def notifikasi():
         unread_count=unread_count
     )
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 # MENANDAI NOTIFIKASI SUDAH DIBACA SAAT DIBUKA
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/notifikasi/<int:notification_id>/lihat-pesanan')
 def buka_notifikasi(notification_id):
     # Pastikan pengguna sudah login.
@@ -1576,9 +2029,9 @@ def buka_notifikasi(notification_id):
     )
 
 
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 # MENGGANTI PASSWORD
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/ganti-password', methods=['POST'])
 def ganti_password():
     # Pastikan user sudah login
@@ -1636,9 +2089,9 @@ def ganti_password():
 
 
 
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 #   HALAMAN LOGIN | REGISTER | LOGOUT
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/login', methods=['GET', 'POST'])
 def login():
     # Hapus pesan validasi jadwal dari antrean flash
@@ -1667,11 +2120,17 @@ def login():
         user = User.query.filter_by(email=email).first()
         
         if user and user.check_password(password):
+
+            # Tolak login jika akun dinonaktifkan admin
+            if not user.is_active:
+                flash('Akun Anda telah dinonaktifkan. Silakan hubungi admin.')
+                return redirect(url_for('main.login'))
+
             session['user_id'] = user.id
             session['user_name'] = user.name
             session['user_email'] = user.email
             session['user_role'] = user.role  # Simpan jabatan di session
-            
+
             # POLISI LALU LINTAS (If-Else Role)
             if user.role in ('admin', 'superadmin'):
                 return redirect(url_for('main.admin_dashboard'))
@@ -1680,7 +2139,7 @@ def login():
         else:
             flash('Email atau kata sandi salah. Silakan coba lagi.')
             return redirect(url_for('main.login'))
-            
+
     return render_template('loginRegister.html', mode='login')
 
 
@@ -1959,9 +2418,13 @@ def reset_password(token):
 )
 
 
-# =========================================================
-# HALAMAN ADMIN
-# =========================================================
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+#
+#                                                   PENGATURAN ADMIN
+#
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 def admin_required(view_func):
     """Decorator: hanya user dengan role 'admin' yang boleh masuk."""
     @wraps(view_func)
@@ -2060,7 +2523,6 @@ def admin_dashboard():
         statuses=Rental.ALL_STATUS,
         **admin_context()
     )
-
 
 
 @bp.route(
@@ -2203,53 +2665,20 @@ def admin_proses_pembatalan(rental_id, cancellation_id):
             or pembatalan.refund_amount is None
             or rental.status != Rental.STATUS_BATAL
         ):
-            flash(
-                'Pembatalan ini belum memenuhi syarat refund.',
-                'error'
-            )
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
-            )
+            flash('Pembatalan ini belum memenuhi syarat refund.', 'error')
+            return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
 
-        # Nilai bawaan adalah nominal yang telah dicatat.
-        nominal_form = request.form.get('refund_amount', '').strip()
-
-        try:
-            nominal = (
-                int(nominal_form)
-                if nominal_form
-                else pembatalan.refund_amount
-            )
-        except (TypeError, ValueError):
-            flash('Nominal refund tidak valid.', 'error')
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
-            )
-
-        if nominal < 0 or nominal > rental.total_price:
-            flash(
-                'Nominal refund harus berada di antara Rp0 '
-                'dan total pembayaran pesanan.',
-                'error'
-            )
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
-            )
-
-        # [OOP - ENKAPSULASI & FACTORY METHOD]
-        # Memanggil method behavior mark_refunded() untuk memperbarui timeline
-        # menjadi 'Dana dikembalikan' serta menerbitkan notifikasi ke pelanggan.
-        pembatalan.mark_refunded(nominal=nominal, timestamp=sekarang)
-        db.session.add(
-            Notification.refund_completed(rental, pembatalan)
+        # [OOP - ENKAPSULASI]
+        # Memanggil method behavior mark_refunded().
+        # Refund selalu penuh: nominal sudah tercatat saat pembatalan disetujui.
+        pembatalan.mark_refunded(
+            nominal=pembatalan.refund_amount,
+            timestamp=sekarang
         )
-
+        db.session.add(Notification.refund_completed(rental, pembatalan))
         db.session.commit()
 
-        flash(
-            'Pengembalian dana berhasil dicatat.',
-            'success'
-        )
+        flash('Pengembalian dana berhasil dicatat.', 'success')
 
     else:
         flash('Aksi pembatalan tidak valid.', 'error')
@@ -2264,98 +2693,55 @@ def admin_proses_pembatalan(rental_id, cancellation_id):
 def admin_update_rental_status(rental_id):
     rental = Rental.query.get_or_404(rental_id)
     new_status = request.form.get('status')
+    balik = request.referrer or url_for('main.admin_dashboard')
 
     if new_status not in Rental.ALL_STATUS:
-        flash('Status tidak valid.')
-        return redirect(
-            request.referrer or url_for('main.admin_dashboard')
-        )
+        flash('Status tidak valid.', 'error')
+        return redirect(balik)
+
+    if new_status == rental.status:
+        flash('Status pesanan tidak mengalami perubahan.')
+        return redirect(balik)
 
     # Jangan membatalkan langsung pesanan yang memiliki pengajuan
     # pelanggan. Gunakan tombol Setujui/Tolak Permohonan.
-    if (
-        new_status == Rental.STATUS_BATAL
-        and _permohonan_pembatalan_pending(rental.id)
-    ):
+    if new_status == Rental.STATUS_BATAL and _permohonan_pembatalan_pending(rental.id):
         flash(
             'Ada permohonan pembatalan dari pelanggan. '
-            'Silakan proses permohonan tersebut terlebih dahulu.',
-            'error'
+            'Silakan proses permohonan tersebut terlebih dahulu.', 'error'
         )
-        return redirect(
-            url_for('main.admin_penyewaan_edit', id=rental.id)
-        )
+        return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
 
-    # Simpan kondisi pembayaran sebelum status berubah.
-    sudah_dibayar = _rental_sudah_dibayar(
-        rental,
-        rental.status
-    )
-
-    if new_status == Rental.STATUS_BATAL:
-        reason = (
-            request.form.get('cancellation_reason', '').strip()
-        )[:500]
-
-        rental.cancellation_reason = (
-            reason
-            or rental.cancellation_reason
-            or 'Dibatalkan oleh Admin.'
-        )
-
-    old_status = rental.change_status(new_status)
-
-    if old_status:
-        db.session.add(
-            Notification.status_changed(
-                rental,
-                old_status,
-                cancelled_by=(
-                    'admin'
-                    if new_status == Rental.STATUS_BATAL
-                    else None
-                )
-            )
-        )
-        # Admin membatalkan langsung pesanan yang sudah dibayar.
-        if new_status == Rental.STATUS_BATAL and sudah_dibayar:
-            waktu_batal = (
-                rental.status_history[-1].changed_at
-                if rental.status_history
-                else datetime.now()
-            )
-
-            _catat_pembatalan_admin_berbayar(
-                rental,
-                rental.cancellation_reason,
-                waktu_batal
-            )
-
-        # Notifikasi denda tetap dipertahankan.
-        if (
-            rental.fine_amount > 0
-            and new_status in [
-                Rental.STATUS_PENGEMBALIAN,
-                Rental.STATUS_SELESAI
-            ]
-        ):
-            db.session.add(Notification.fine_issued(rental))
-
-        db.session.commit()
+    if not rental.can_admin_change_to(new_status):
         flash(
-            f'Status {rental.booking_code} diubah menjadi "{new_status}".'
+            f'Status tidak bisa diubah dari "{rental.status}" '
+            f'ke "{new_status}".', 'error'
         )
+        return redirect(balik)
+
+    # Validasi pembatalan langsung oleh admin.
+    if new_status == Rental.STATUS_BATAL:
+        _batalkan_oleh_admin(rental, request.form.get('cancellation_reason'))
     else:
-        flash('Status pesanan tidak mengalami perubahan.')
+        old_status = rental.change_status(new_status)
+        if old_status:
+            db.session.add(Notification.status_changed(rental, old_status))
+            # Notifikasi denda tetap dipertahankan.
+            if (
+                rental.fine_amount > 0
+                and new_status in [Rental.STATUS_PENGEMBALIAN, Rental.STATUS_SELESAI]
+            ):
+                db.session.add(Notification.fine_issued(rental))
 
-    return redirect(
-        request.referrer or url_for('main.admin_dashboard')
-    )
+    db.session.commit()
+    flash(f'Status {rental.booking_code} diubah menjadi "{new_status}".')
+    return redirect(balik)
 
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 #   HALAMAN ADMIN: DAFTAR KENDARAAN
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/kendaraan')
 @admin_required
 def admin_kendaraan():
@@ -2408,9 +2794,11 @@ def admin_kendaraan():
         **admin_context()
     )
 
-# ========================================================
+
+
+# ═════════════════════════════════════════════════════════════
 #   HELPER FUNCTIONS UNTUK HALAMAN TAMBAH / EDIT KENDARAAN
-# ========================================================
+# ═════════════════════════════════════════════════════════════
 # Batas unggah foto. Aturan ini diperiksa ulang di server karena
 # validasi di browser (accept dan 2 MB) mudah dilewati.
 ALLOWED_IMAGE_EXT = {'jpg', 'jpeg', 'png', 'webp'}
@@ -2421,6 +2809,7 @@ VEHICLE_TYPES = ('SUV', 'MPV', 'Sedan', 'Motor')
 TRANSMISSIONS = ('Otomatis', 'Manual')
 FUELS = ('Bensin', 'Solar', 'Listrik')
 RENTAL_TYPES = ('Sopir & Tanpa Sopir', 'Tanpa Sopir', 'Dengan Sopir')
+
 
 # PEMBERSIH & PENGUBAH NILAI
 # ---------------------------------------------------------
@@ -2443,6 +2832,7 @@ def _allowed(options, current, attr):
     Tanpa ini, menyimpan unit dari data seed akan ditolak atau memaksa nilainya berubah."""
     old = getattr(current, attr, None) if current is not None else None
     return tuple(options) + ((old,) if old else ())
+
 
 # PEMBACAAN & VALIDASI FORM
 # ---------------------------------------------------------
@@ -2497,6 +2887,7 @@ def _read_vehicle_form(form, current=None):
         return data, 'Bagasi dan CC mesin tidak boleh negatif.'
     return data, None
 
+
 # DATA AWAL FORM UBAH
 # ---------------------------------------------------------
 def _vehicle_to_form(v):
@@ -2512,6 +2903,7 @@ def _vehicle_to_form(v):
         'fasilitas': s(v.facilities), 'catatan_kondisi': s(v.notes),
         'is_active': '1' if v.is_active else '',
     }
+
 
 # PENCEGAHAN DUPLIKAT
 # ---------------------------------------------------------
@@ -2531,6 +2923,7 @@ def _find_duplicate(data, exclude_id=None):
         if q.first():
             return f'{label} "{value}" sudah terdaftar.'
     return None
+
 
 # PENGELOLAAN FILE FOTO
 # ---------------------------------------------------------
@@ -2570,9 +2963,10 @@ def _delete_vehicle_photo(filename):
         pass
 
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 #   HALAMAN ADMIN: TAMBAH KENDARAAN
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/kendaraan/tambah', methods=['GET', 'POST'])
 @admin_required
 def tambah_kendaraan():
@@ -2625,9 +3019,10 @@ def tambah_kendaraan():
     )
 
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 #   HALAMAN ADMIN: UBAH KENDARAAN
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/kendaraan/edit/<int:id>', methods=['GET', 'POST'])
 @admin_required
 def edit_kendaraan(id):
@@ -2742,132 +3137,72 @@ def admin_penyewaan_edit(id):
     from app.models import Driver
     rental = Rental.query.get_or_404(id)
     drivers = Driver.query.filter_by(is_available=True).all()
-    
+
     # Jika rental sudah punya sopir, pastikan sopirnya masuk ke list walaupun tidak available
     if rental.driver and rental.driver not in drivers:
         drivers.append(rental.driver)
 
     if request.method == 'POST':
         reason = request.form.get('cancellation_reason', '').strip()[:500]
-
-        pending_request = _permohonan_pembatalan_pending(rental.id)
-
-        if pending_request and (
+        ingin_batal = (
             'btn_tolak' in request.form
             or request.form.get('status') == Rental.STATUS_BATAL
-        ):
+        )
+
+        if ingin_batal and _permohonan_pembatalan_pending(rental.id):
             flash(
                 'Pesanan memiliki pengajuan pembatalan pelanggan. '
-                'Gunakan tombol proses permohonan pembatalan.',
-                'error'
+                'Gunakan tombol proses permohonan pembatalan.', 'error'
             )
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
-            )
+            return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
 
-        # Proses Tolak
+        # Tombol Tolak
         if 'btn_tolak' in request.form:
-            rental.cancellation_reason = (
-                reason or rental.cancellation_reason or 'Pesanan ditolak/dibatalkan oleh Admin.'
-            )
-            sudah_dibayar = _rental_sudah_dibayar(
-                rental,
-                rental.status
-            )
-            old_status = rental.change_status(Rental.STATUS_BATAL)
-
-            if old_status:
-                db.session.add(
-                    Notification.status_changed(
-                        rental,
-                        old_status,
-                        cancelled_by='admin'
-                    )
-                )
-
-                if sudah_dibayar:
-                    waktu_batal = (
-                        rental.status_history[-1].changed_at
-                        if rental.status_history
-                        else datetime.now()
-                    )
-
-                    _catat_pembatalan_admin_berbayar(
-                        rental,
-                        rental.cancellation_reason,
-                        waktu_batal
-                    )
-
+            if not rental.can_cancel():
+                flash('Pesanan di tahap ini tidak bisa dibatalkan.', 'error')
+                return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
+            _batalkan_oleh_admin(rental, reason)
             db.session.commit()
             flash('Penyewaan berhasil ditolak/dibatalkan.')
             return redirect(url_for('main.admin_penyewaan'))
-            
-        # Proses Simpan
-        new_status = request.form.get('status')
+
+        # Tombol Simpan
+        # Select yang disabled tidak ikut terkirim, makanya ada fallback.
+        new_status = request.form.get('status') or rental.status
         driver_id = request.form.get('driver_id')
 
-        if new_status == Rental.STATUS_BATAL:
-            rental.cancellation_reason = (
-                reason or rental.cancellation_reason or 'Dibatalkan oleh Admin.'
-            )
-
-        sudah_dibayar = (
-            _rental_sudah_dibayar(rental, rental.status)
-            if new_status == Rental.STATUS_BATAL
-            else False
-        )
-
-        old_status = rental.change_status(new_status)
-
-        if old_status:
-            db.session.add(
-                Notification.status_changed(
-                    rental,
-                    old_status,
-                    cancelled_by=(
-                        'admin'
-                        if new_status == Rental.STATUS_BATAL
-                        else None
-                    )
+        if new_status != rental.status:
+            if not rental.can_admin_change_to(new_status):
+                flash(
+                    f'Status tidak bisa diubah dari "{rental.status}" '
+                    f'ke "{new_status}".', 'error'
                 )
-            )
+                return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
 
-            if new_status == Rental.STATUS_BATAL and sudah_dibayar:
-                waktu_batal = (
-                    rental.status_history[-1].changed_at
-                    if rental.status_history
-                    else datetime.now()
-                )
-
-                _catat_pembatalan_admin_berbayar(
-                    rental,
-                    rental.cancellation_reason,
-                    waktu_batal
-                )
-
-            # Terbitkan notifikasi denda jika kendaraan dikembalikan terlambat
-            if rental.fine_amount > 0 and new_status in [Rental.STATUS_PENGEMBALIAN, Rental.STATUS_SELESAI]:
-                db.session.add(Notification.fine_issued(rental))
+            if new_status == Rental.STATUS_BATAL:
+                _batalkan_oleh_admin(rental, reason)
+            else:
+                old_status = rental.change_status(new_status)
+                if old_status:
+                    db.session.add(Notification.status_changed(rental, old_status))
+                    if (
+                        rental.fine_amount > 0
+                        and new_status in [Rental.STATUS_PENGEMBALIAN, Rental.STATUS_SELESAI]
+                    ):
+                        db.session.add(Notification.fine_issued(rental))
 
         if rental.with_driver and driver_id:
-            if driver_id == 'none':
-                rental.driver_id = None
-            else:
-                rental.driver_id = int(driver_id)
+            rental.driver_id = None if driver_id == 'none' else int(driver_id)
 
         # Opsi pelunasan denda oleh admin
         if 'fine_paid' in request.form:
             rental.fine_paid = (request.form.get('fine_paid') == '1')
-                
+
         db.session.commit()
         flash('Data penyewaan berhasil diperbarui.')
         return redirect(url_for('main.admin_penyewaan'))
 
-    # [OOP - SINKRONISASI OBJEK PEMBATALAN & REFUND]
-    # Mengambil objek RentalCancellation terbaru melalui properti enkapsulasi.
-    # Jika pesanan berstatus Batal dan sudah dibayar namun belum memiliki
-    # catatan RentalCancellation (mis. dari data sebelum migrasi), buat otomatis
-    # agar Admin dapat mengonfirmasi pengembalian dana (refund).
+    # ---- GET: tidak berubah dari kode lamamu ----
     cancellation = rental.latest_cancellation
     if (
         rental.status == Rental.STATUS_BATAL
@@ -2915,27 +3250,33 @@ def admin_pelanggan():
 
 ALLOWED_IMG_EXT = {'jpg', 'jpeg', 'png', 'webp'}
 
-# =========================================================
+
+
+# ═════════════════════════════════════════════════════════════
 #   KELOLA PELANGGAN (admin_bp)  &  KELOLA ADMIN (superadmin_bp)
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 import re
 from flask.views import MethodView
 from sqlalchemy.exc import IntegrityError
-from app.models import Customer, Admin
+from app.models import Customer, Admin, SuperAdmin, RentalStatusHistory
 
 admin_bp = Blueprint('kelola_pelanggan', __name__, url_prefix='/admin/kelola-pelanggan')
 superadmin_bp = Blueprint('kelola_admin', __name__, url_prefix='/superadmin/kelola-admin')
 
-# =========================================================
+
+
+# ═════════════════════════════════════════════════════════════
 #   PENJAGA AKSES
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 def superadmin_required(view_func):
     """Decorator: hanya role 'superadmin'. (Untuk Admin biasa & Super Admin pakai admin_required.)"""
     @wraps(view_func)
     def wrapper(*args, **kwargs):
-        if 'user_id' not in session or session.get('user_role') != 'superadmin':
+        current = db.session.get(User, session['user_id']) if 'user_id' in session else None
+        if current is None or current.role != 'superadmin' or not current.is_active:
             flash('Anda tidak memiliki akses ke halaman ini!')
             return redirect(url_for('main.login'))
+        session['user_role'] = current.role
         return view_func(*args, **kwargs)
     return wrapper
 
@@ -2994,16 +3335,22 @@ class ValidationError(Exception):
 # [OOP - ABSTRAKSI: TEMPLATE DESIGN PATTERN & BASE SERVICE]
 # Kelas abstrak layanan yang menyediakan operasi standar (search, paginate, find,
 # get_or_404, set_active). Atribut 'model' diisi secara dinamis oleh kelas turunan.
-class BaseUserService:
+class BaseUserService(ABC):
     """Logika umum: daftar -> cari -> pilih -> ubah status."""
-    model = None            # diisi oleh kelas turunan
     PER_PAGE = 8
+
+    # [OOP - ABSTRACT CLASS]: 'model' wajib diisi kelas turunan
+    # (mis. model = Customer). Kelas ini tidak bisa dibuat langsung.
+    @property
+    @abstractmethod
+    def model(self):
+        raise NotImplementedError
 
     def base_query(self):
         return self.model.query.filter(self.model.role == self.model.ROLE)
 
-    def search(self, keyword, page):
-        """Pencarian (nama / email / no. HP / kode ID seperti PLG001) + pagination."""
+    def _filtered(self, keyword):
+        """Query dengan filter pencarian (nama / email / no. HP / kode ID seperti PLG001)."""
         query = self.base_query()
         keyword = (keyword or '').strip()
         if keyword:
@@ -3017,8 +3364,23 @@ class BaseUserService:
             if digits and keyword.upper().startswith(self.model.CODE_PREFIX):
                 conditions.append(self.model.id == int(digits))
             query = query.filter(or_(*conditions))
-        return query.order_by(self.model.id).paginate(
+        return query
+
+    def search(self, keyword, page):
+        """Hasil pencarian dengan pagination."""
+        return self._filtered(keyword).order_by(self.model.id).paginate(
             page=page, per_page=self.PER_PAGE, error_out=False)
+
+    def search_all(self, keyword):
+        """Semua hasil pencarian tanpa pagination (daftar dibuat bisa di-scroll)."""
+        return self._filtered(keyword).order_by(self.model.id).all()
+
+    def count(self, active_only=False):
+        """Jumlah akun; active_only=True hanya yang berstatus aktif."""
+        query = self.base_query()
+        if active_only:
+            query = query.filter(self.model.is_active.is_(True))
+        return query.count()
 
     def find(self, user_id):
         """Ambil satu data, atau None kalau tidak ada / id kosong."""
@@ -3044,87 +3406,264 @@ class CustomerService(BaseUserService):
     def rental_history(self, customer):
         return customer.rental_history
 
+    def rental_summary(self, rentals):
+        """Total penyewaan & total transaksi (hanya pesanan Selesai) untuk kartu ringkasan."""
+        total_spent = sum(r.total_price for r in rentals if r.status == Rental.STATUS_SELESAI)
+        return len(rentals), total_spent
+
+    @staticmethod
+    def rental_group(rental):
+        """Kelompok filter riwayat: selesai / batal / jalan (Berlangsung)."""
+        if rental.status == Rental.STATUS_SELESAI:
+            return 'selesai'
+        if rental.status == Rental.STATUS_BATAL:
+            return 'batal'
+        return 'jalan'
+
+
+# [OOP - ENKAPSULASI]: Semua penyimpanan foto profil & dokumen identitas akun
+# dipusatkan di satu kelas supaya dipakai bersama oleh Pelanggan dan Admin.
+# [OOP - INTERFACE]: kontrak penyimpanan file (hanya 2 kemampuan).
+# Prinsip SOLID: Interface Segregation dan Dependency Inversion.
+class FileStore(ABC):
+
+    @abstractmethod
+    def save(self, file_storage, sub, prefix):
+        # Menyimpan file dan mengembalikan nama file yang tersimpan.
+        raise NotImplementedError
+
+    @abstractmethod
+    def delete(self, filename, sub):
+        # Menghapus file yang tersimpan.
+        raise NotImplementedError
+
+
+# [OOP - IMPLEMENTASI INTERFACE]: penyimpanan ke folder static/uploads.
+class ProfileFileStore(FileStore):
+    """Simpan / hapus foto profil (uploads/profil) dan KTP/SIM (uploads/dokumen_akun)."""
+    IMAGE_EXT = {'jpg', 'jpeg', 'png', 'webp'}
+    MAX_SIZE = 3 * 1024 * 1024  # 3 MB
+
+    @staticmethod
+    def ext_of(file_storage):
+        name = file_storage.filename or ''
+        return name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+
+    @classmethod
+    def has_file(cls, file_storage):
+        return bool(file_storage and file_storage.filename)
+
+    @classmethod
+    def check_image(cls, file_storage, label):
+        """Return pesan error (str) atau None jika file valid / tidak diisi."""
+        if not cls.has_file(file_storage):
+            return None
+        if cls.ext_of(file_storage) not in cls.IMAGE_EXT:
+            return f'{label} harus berformat JPG, JPEG, PNG, atau WEBP.'
+        file_storage.stream.seek(0, os.SEEK_END)
+        size = file_storage.stream.tell()
+        file_storage.stream.seek(0)
+        if size > cls.MAX_SIZE:
+            return f'{label} maksimal 3 MB.'
+        return None
+
+    @staticmethod
+    def _folder(sub):
+        return os.path.join(current_app.root_path, 'static', 'uploads', sub)
+
+    @classmethod
+    def save(cls, file_storage, sub, prefix):
+        folder = cls._folder(sub)
+        os.makedirs(folder, exist_ok=True)
+        filename = secure_filename(
+            f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.{cls.ext_of(file_storage)}")
+        file_storage.save(os.path.join(folder, filename))
+        return filename
+
+    @classmethod
+    def delete(cls, filename, sub):
+        if filename:
+            path = os.path.join(cls._folder(sub), filename)
+            if os.path.exists(path):
+                os.remove(path)
+
 
 # [OOP - PEWARISAN & ENKAPSULASI LOGIKA BISNIS]:
 # Mewarisi BaseUserService dan mengarahkan 'model' ke class Admin,
-# sekaligus mengenkapsulasi validasi pendaftaran dan upload foto admin.
+# sekaligus mengenkapsulasi validasi pendaftaran, pengubahan data, dan upload berkas admin.
 class AdminService(BaseUserService):
     model = Admin
 
     EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
     PHONE_RE = re.compile(r'^\+?\d{10,15}$')
+    IDNUM_RE = re.compile(r'^[A-Za-z0-9.\-]{1,20}$')
     MIN_PASSWORD = 8
-    ALLOWED_PHOTO_EXT = {'jpg', 'jpeg', 'png', 'webp'}
+    MIN_AGE = 17
+    GENDERS = ('Laki-laki', 'Perempuan')
+    ROLES = ('admin', 'superadmin')
+    FILE_FIELDS = (
+        ('foto_profil', 'Foto profil', 'profil', 'profile_photo', 'admin'),
+        ('ktp_file', 'Foto KTP', 'dokumen_akun', 'ktp_file', 'ktp'),
+        ('sim_file', 'Foto SIM', 'dokumen_akun', 'sim_file', 'sim'),
+    )
 
-    # Kolom wajib (NOT NULL) milik User yang tidak ada di form "Tambah Admin"
-    DEFAULT_BIRTH_DATE = date(2000, 1, 1)
-    DEFAULT_GENDER = '-'
+    def base_query(self):
+        """Daftar administrator mencakup role 'admin' dan 'superadmin'."""
+        return self.model.query.filter(self.model.role.in_(['admin', 'superadmin']))
 
-    def create(self, form, photo=None):
-        """Validasi form lalu buat akun admin baru. Return objek Admin."""
-        name = (form.get('name') or '').strip()
-        email = (form.get('email') or '').strip()
-        phone = (form.get('phone') or '').strip()
-        password = form.get('password') or ''
-        confirm = form.get('confirm_password') or ''
+    @staticmethod
+    def parse_date(text):
+        """Terima DD-MM-YYYY, DD/MM/YYYY, DD-MM-YY, atau YYYY-MM-DD (dari kalender). None jika salah."""
+        text = (text or '').strip()
+        for fmt in ('%d-%m-%Y', '%d/%m/%Y', '%Y-%m-%d', '%d-%m-%y', '%d/%m/%y'):
+            try:
+                return datetime.strptime(text, fmt).date()
+            except ValueError:
+                continue
+        return None
 
-        errors = []
-        if not name:
+    def _clean(self, form, files, errors, target=None):
+        """Validasi bersama untuk tambah & ubah admin. Return dict data bersih."""
+        data = {
+            'name': (form.get('name') or '').strip(),
+            'email': (form.get('email') or '').strip(),
+            'phone': (form.get('phone') or '').strip(),
+            'emergency_phone': (form.get('emergency_phone') or '').strip(),
+            'gender': (form.get('gender') or '').strip(),
+            'role': (form.get('role') or '').strip(),
+            'ktp_number': (form.get('ktp_number') or '').strip() or None,
+            'sim_number': (form.get('sim_number') or '').strip() or None,
+        }
+        if not data['name']:
             errors.append('Nama lengkap wajib diisi.')
-        if not self.EMAIL_RE.match(email):
+        if not self.EMAIL_RE.match(data['email']):
             errors.append('Email tidak valid (contoh: nama@domain.com).')
-        elif User.query.filter(db.func.lower(User.email) == email.lower()).first():
-            errors.append('Email sudah terdaftar.')
-        if not self.PHONE_RE.match(phone):
+        else:
+            query = User.query.filter(db.func.lower(User.email) == data['email'].lower())
+            if target is not None:
+                query = query.filter(User.id != target.id)
+            if query.first():
+                errors.append('Email sudah terdaftar.')
+        if not self.PHONE_RE.match(data['phone']):
             errors.append('Nomor HP harus berupa angka 10-15 digit.')
+        if not self.PHONE_RE.match(data['emergency_phone']):
+            errors.append('Nomor darurat harus berupa angka 10-15 digit.')
+
+        birth = self.parse_date(form.get('birth_date'))
+        if birth is None:
+            errors.append('Tanggal lahir tidak valid (format DD-MM-YYYY).')
+        else:
+            today = date.today()
+            age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
+            if birth > today or age < self.MIN_AGE:
+                errors.append(f'Usia admin minimal {self.MIN_AGE} tahun.')
+        data['birth_date'] = birth
+
+        if data['gender'] not in self.GENDERS:
+            errors.append('Jenis kelamin wajib dipilih.')
+        if data['role'] not in self.ROLES:
+            errors.append('Peran wajib dipilih (Admin atau Super Admin).')
+        for key, label in (('ktp_number', 'Nomor KTP'), ('sim_number', 'Nomor SIM')):
+            if data[key] and not self.IDNUM_RE.match(data[key]):
+                errors.append(f'{label} maksimal 20 karakter (huruf, angka, titik, atau strip).')
+
+        for field, label, _sub, _attr, _prefix in self.FILE_FIELDS:
+            message = ProfileFileStore.check_image(files.get(field), label)
+            if message:
+                errors.append(message)
+        return data
+
+    def _save_files(self, files, saved):
+        """Simpan berkas yang diunggah. `saved` berisi (sub, nama_file) untuk rollback."""
+        names = {}
+        for field, _label, sub, attr, prefix in self.FILE_FIELDS:
+            file_storage = files.get(field)
+            if ProfileFileStore.has_file(file_storage):
+                names[attr] = ProfileFileStore.save(file_storage, sub, prefix)
+                saved.append((sub, names[attr]))
+        return names
+
+    def create(self, form, files):
+        """Validasi form lalu buat akun admin / super admin baru. Return objek Admin."""
+        errors = []
+        data = self._clean(form, files, errors)
+        password = form.get('password') or ''
         if len(password) < self.MIN_PASSWORD:
             errors.append(f'Password minimal {self.MIN_PASSWORD} karakter.')
-        elif password != confirm:
+        elif password != (form.get('confirm_password') or ''):
             errors.append('Konfirmasi password tidak cocok.')
-
-        photo_ext = None
-        if photo and photo.filename:
-            photo_ext = photo.filename.rsplit('.', 1)[-1].lower() if '.' in photo.filename else ''
-            if photo_ext not in self.ALLOWED_PHOTO_EXT:
-                errors.append('Foto profil harus berformat JPG, JPEG, PNG, atau WEBP.')
-
         if errors:
             raise ValidationError(errors)
 
-        filename = self._save_photo(photo, photo_ext) if photo_ext else None
-        new_admin = Admin(
-            name=name, email=email, phone=phone, emergency_phone=phone,
-            birth_date=self.DEFAULT_BIRTH_DATE, gender=self.DEFAULT_GENDER,
-            role=Admin.ROLE, is_active=True, profile_photo=filename,
+        saved = []
+        names = self._save_files(files, saved)
+        account_class = SuperAdmin if data['role'] == 'superadmin' else Admin
+        new_admin = account_class(
+            name=data['name'], email=data['email'], phone=data['phone'],
+            emergency_phone=data['emergency_phone'], birth_date=data['birth_date'],
+            gender=data['gender'], ktp_number=data['ktp_number'], sim_number=data['sim_number'],
+            role=account_class.ROLE, is_active=True,
+            profile_photo=names.get('profile_photo'),
+            ktp_file=names.get('ktp_file'), sim_file=names.get('sim_file'),
         )
         new_admin.set_password(password)
-
         try:
             db.session.add(new_admin)
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            self._delete_photo(filename)
+            for sub, name in saved:
+                ProfileFileStore.delete(name, sub)
             raise ValidationError(['Email sudah terdaftar.'])
         return new_admin
 
-    # Penyimpanan foto profil
-    @staticmethod
-    def _photo_folder():
-        return os.path.join(current_app.root_path, 'static', 'uploads', 'profil')
+    def update(self, target, form, files, actor_id):
+        """Super Admin mengubah SEMUA data akun admin. Return objek yang diubah."""
+        errors = []
+        data = self._clean(form, files, errors, target=target)
+        active = form.get('is_active') == '1'
+        new_password = form.get('new_password') or ''
+        if new_password and len(new_password) < self.MIN_PASSWORD:
+            errors.append(f'Password baru minimal {self.MIN_PASSWORD} karakter.')
+        if target.id == actor_id:
+            if not active:
+                errors.append('Anda tidak dapat menonaktifkan akun Anda sendiri.')
+            if data['role'] != target.role:
+                errors.append('Anda tidak dapat mengubah peran akun Anda sendiri.')
+        if errors:
+            raise ValidationError(errors)
 
-    def _save_photo(self, file_storage, ext):
-        folder = self._photo_folder()
-        os.makedirs(folder, exist_ok=True)
-        filename = secure_filename(f"admin_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.{ext}")
-        file_storage.save(os.path.join(folder, filename))
-        return filename
+        saved, old_files = [], {}
+        names = self._save_files(files, saved)
+        target.name, target.email = data['name'], data['email']
+        target.phone, target.emergency_phone = data['phone'], data['emergency_phone']
+        target.birth_date, target.gender = data['birth_date'], data['gender']
+        target.ktp_number, target.sim_number = data['ktp_number'], data['sim_number']
+        target.is_active = active
+        for attr, filename in names.items():
+            old_files[attr] = getattr(target, attr)
+            setattr(target, attr, filename)
+        if new_password:
+            target.set_password(new_password)
 
-    def _delete_photo(self, filename):
-        if filename:
-            path = os.path.join(self._photo_folder(), filename)
-            if os.path.exists(path):
-                os.remove(path)
+        new_role, user_id = data['role'], target.id
+        role_changed = new_role != target.role
+        try:
+            db.session.commit()
+            if role_changed:
+                # Kolom role adalah pembeda kelas (polymorphic), jadi diubah lewat UPDATE langsung.
+                db.session.execute(User.__table__.update()
+                                   .where(User.__table__.c.id == user_id)
+                                   .values(role=new_role))
+                db.session.commit()
+                db.session.expire_all()
+        except IntegrityError:
+            db.session.rollback()
+            for sub, name in saved:
+                ProfileFileStore.delete(name, sub)
+            raise ValidationError(['Email sudah terdaftar.'])
+        ProfileFileStore.delete(old_files.get('profile_photo'), 'profil')
+        return target
 
 
 # ---------- CONTROLLER ADMIN: halaman Pelanggan (admin_bp) ----------
@@ -3144,13 +3683,22 @@ class PelangganListView(MethodView):
         keyword = request.args.get('q', '').strip()
         page = request.args.get('page', 1, type=int)
         selected = self.service.find(request.args.get('id', type=int))
+        rentals = self.service.rental_history(selected) if selected else []
+        total_rentals = len(rentals)
+        total_spent = selected.total_transaction if selected else 0   # tersimpan di database (real time)
 
         return render_template(
             'admin/pelanggan.html',
             active_menu='pelanggan',
-            pagination=self.service.search(keyword, page),
+            pagination=self.service.search(keyword, page),   # dipakai form status (halaman asal)
+            customers=self.service.search_all(keyword),      # daftar scroll
+            total_customers=self.service.count(),
+            active_customers=self.service.count(active_only=True),
             selected=selected,
-            rentals=self.service.rental_history(selected) if selected else [],
+            rentals=rentals,
+            rental_group=self.service.rental_group,
+            total_rentals=total_rentals,
+            total_spent=total_spent,
             keyword=keyword,
             **admin_context()
         )
@@ -3178,7 +3726,52 @@ class PelangganStatusView(MethodView):
         ))
 
 
+# [OOP - PEWARISAN (MethodView)]: Admin mengganti foto profil pelanggan.
+class PelangganFotoView(MethodView):
+    """Unggah / ganti foto profil pelanggan."""
+    decorators = [admin_required]
+    service = CustomerService()
+
+    def post(self, user_id):
+        customer = self.service.get_or_404(user_id)
+        file_storage = request.files.get('foto_profil')
+        if not ProfileFileStore.has_file(file_storage):
+            flash('Pilih file foto terlebih dahulu.')
+        else:
+            message = ProfileFileStore.check_image(file_storage, 'Foto profil')
+            if message:
+                flash(message)
+            else:
+                old_photo = customer.profile_photo
+                customer.profile_photo = ProfileFileStore.save(file_storage, 'profil', 'plg')
+                db.session.commit()
+                ProfileFileStore.delete(old_photo, 'profil')
+                flash(f'Foto profil {customer.name} berhasil diperbarui.')
+        return redirect(url_for(
+            'kelola_pelanggan.daftar', id=customer.id,
+            page=request.form.get('page', 1, type=int),
+            q=request.form.get('q') or None,
+        ))
+
+
+# [OOP - PEWARISAN (MethodView)]: Data ringkasan real time (dipanggil berkala oleh halaman detail).
+class PelangganTotalView(MethodView):
+    """JSON total penyewaan & total transaksi pelanggan langsung dari database."""
+    decorators = [admin_required]
+    service = CustomerService()
+
+    def get(self, user_id):
+        customer = self.service.get_or_404(user_id)
+        return jsonify(total_rentals=len(customer.rental_history),
+                       total_transaction=customer.total_transaction)
+
+
 admin_bp.add_url_rule('/', view_func=PelangganListView.as_view('daftar'))
+admin_bp.add_url_rule('/<int:user_id>/foto',
+                      view_func=PelangganFotoView.as_view('ubah_foto'),
+                      methods=['POST'])
+admin_bp.add_url_rule('/<int:user_id>/total',
+                      view_func=PelangganTotalView.as_view('total'))
 admin_bp.add_url_rule('/<int:user_id>/status',
                       view_func=PelangganStatusView.as_view('ubah_status'),
                       methods=['POST'])
@@ -3199,11 +3792,26 @@ class AdminListView(MethodView):
         keyword = request.args.get('q', '').strip()
         page = request.args.get('page', 1, type=int)
 
+        # Aktivitas terbaru: diambil dari riwayat perubahan status pesanan
+        activities = []
+        for h in (RentalStatusHistory.query
+                  .order_by(RentalStatusHistory.changed_at.desc()).limit(20).all()):
+            rental = db.session.get(Rental, h.rental_id)
+            activities.append({
+                'booking_code': rental.booking_code if rental else '-',
+                'old': h.old_status, 'new': h.new_status, 'time': h.changed_at,
+            })
+
         return render_template(
             'admin/admin_list.html',
             active_menu='admin',
-            pagination=self.service.search(keyword, page),
+            pagination=self.service.search(keyword, page),   # dipakai form status (halaman asal)
+            admins=self.service.search_all(keyword),         # daftar scroll
+            total_admins=self.service.count(),
+            active_admins=self.service.count(active_only=True),
             selected=self.service.find(request.args.get('id', type=int)),
+            edit_errors=session.pop('kp_edit_errors', []),
+            activities=activities,
             keyword=keyword,
             **admin_context()
         )
@@ -3220,6 +3828,9 @@ class AdminStatusView(MethodView):
     def post(self, user_id):
         target = self.service.get_or_404(user_id)
         active = request.form.get('is_active') == '1'
+        if target.id == session.get('user_id') and not active:
+            flash('Anda tidak dapat menonaktifkan akun Anda sendiri.')
+            return redirect(url_for('kelola_admin.daftar', id=target.id))
         self.service.set_active(target, active)
         flash(f"Status akun {target.name} diubah menjadi "
               f"{'Aktif' if active else 'Tidak Aktif'}.")
@@ -3251,14 +3862,35 @@ class AdminCreateView(MethodView):
 
     def post(self):
         try:
-            new_admin = self.service.create(request.form, request.files.get('foto_profil'))
+            new_admin = self.service.create(request.form, request.files)
         except ValidationError as error:
             return self._render(error.messages)
         flash(f'Akun admin {new_admin.name} berhasil ditambahkan.')
         return redirect(url_for('kelola_admin.daftar', id=new_admin.id))
 
 
+# [OOP - PEWARISAN (MethodView)]: Super Admin mengubah seluruh data akun admin via HTTP POST
+class AdminEditView(MethodView):
+    """Simpan perubahan lengkap data admin (nama, kontak, dokumen, peran, status, password)."""
+    decorators = [superadmin_required]
+    service = AdminService()
+
+    def post(self, user_id):
+        target = self.service.get_or_404(user_id)
+        keyword = request.form.get('q') or None
+        try:
+            self.service.update(target, request.form, request.files, session.get('user_id'))
+        except ValidationError as error:
+            session['kp_edit_errors'] = error.messages
+            return redirect(url_for('kelola_admin.daftar', id=user_id, q=keyword, _anchor='detail'))
+        flash(f'Data akun {target.name} berhasil diperbarui.')
+        return redirect(url_for('kelola_admin.daftar', id=user_id, q=keyword))
+
+
 superadmin_bp.add_url_rule('/', view_func=AdminListView.as_view('daftar'))
+superadmin_bp.add_url_rule('/<int:user_id>/edit',
+                           view_func=AdminEditView.as_view('ubah_data'),
+                           methods=['POST'])
 superadmin_bp.add_url_rule('/<int:user_id>/status',
                            view_func=AdminStatusView.as_view('ubah_status'),
                            methods=['POST'])
@@ -3286,9 +3918,11 @@ def _delete_driver_file(filename):
         if os.path.exists(path):
             os.remove(path)
 
-# =========================================================
+
+
+# ═════════════════════════════════════════════════════════════
 #   DAFTAR SOPIR 
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/sopir')
 @admin_required
 def admin_sopir():
@@ -3315,9 +3949,11 @@ def admin_sopir():
         **admin_context()
     )
 
-# =========================================================
+
+
+# ═════════════════════════════════════════════════════════════
 #   TAMBAH SOPIR
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/sopir/tambah', methods=['GET', 'POST'])
 @admin_required
 def tambah_sopir():
@@ -3336,6 +3972,7 @@ def tambah_sopir():
             description=request.form.get('deskripsi', '').strip(),
             photo=_save_driver_file(request.files.get('foto_sopir'), 'foto') or 'default_driver.png',
             sim_photo=_save_driver_file(request.files.get('foto_sim'), 'sim'),
+            ktp_photo=_save_driver_file(request.files.get('foto_ktp'), 'ktp'),
         )
         db.session.add(sopir)
         db.session.commit()
@@ -3344,9 +3981,11 @@ def tambah_sopir():
 
     return render_template('admin/sopir_tambah.html', active_menu='sopir', f={}, **admin_context())
 
-# =========================================================
+
+
+# ═════════════════════════════════════════════════════════════
 #   PROFIL + STATUS SOPIR
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/sopir/<int:id>')
 @admin_required
 def admin_sopir_detail(id):
@@ -3364,9 +4003,71 @@ def admin_sopir_detail(id):
         **admin_context()
     )
 
-# =========================================================
+
+
+# ═════════════════════════════════════════════════════════════
+#   EDIT SOPIR
+# ═════════════════════════════════════════════════════════════
+@bp.route('/admin/sopir/<int:id>/edit', methods=['GET', 'POST'])
+@admin_required
+def edit_sopir(id):
+    sopir = Driver.query.get_or_404(id)
+
+    if request.method == 'POST':
+        nama = request.form.get('nama', '').strip()
+        telepon = request.form.get('telepon', '').strip()
+
+        if not nama or not telepon:
+            flash('Nama dan No. Handphone wajib diisi.')
+            return render_template('admin/sopir_edit.html', active_menu='sopir',
+                                   driver=sopir, **admin_context())
+
+        # Simpan file baru (jika ada). Kolom yang tidak diunggah ulang tidak diubah.
+        daftar = [
+            ('foto_sopir', 'photo',     'foto'),
+            ('foto_sim',   'sim_photo', 'sim'),
+            ('foto_ktp',   'ktp_photo', 'ktp'),
+        ]
+        file_baru = {}
+        for field, atribut, prefix in daftar:
+            upload = request.files.get(field)
+            if upload and upload.filename:
+                nama_file = _save_driver_file(upload, prefix)
+                if not nama_file:
+                    # Format salah: hapus file baru yang sudah sempat tersimpan.
+                    for f in file_baru.values():
+                        _delete_driver_file(f)
+                    flash('Format foto harus JPG, PNG, atau WebP.')
+                    return render_template('admin/sopir_edit.html', active_menu='sopir',
+                                           driver=sopir, **admin_context())
+                file_baru[atribut] = nama_file
+
+        # Catat file lama untuk dihapus setelah commit berhasil.
+        file_lama = [getattr(sopir, a) for a in file_baru]
+
+        sopir.name = nama
+        sopir.phone = telepon
+        sopir.address = request.form.get('alamat', '').strip()
+        sopir.description = request.form.get('deskripsi', '').strip()
+        for atribut, nama_file in file_baru.items():
+            setattr(sopir, atribut, nama_file)
+
+        db.session.commit()
+
+        for f in file_lama:
+            _delete_driver_file(f)
+
+        flash(f'Data sopir {nama} berhasil diperbarui.')
+        return redirect(url_for('main.admin_sopir_detail', id=sopir.id))
+
+    return render_template('admin/sopir_edit.html', active_menu='sopir',
+                           driver=sopir, **admin_context())
+
+
+
+# ═════════════════════════════════════════════════════════════
 #   PECAT (HAPUS) SOPIR
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/sopir/<int:id>/pecat', methods=['POST'])
 @admin_required
 def pecat_sopir(id):
@@ -3378,10 +4079,13 @@ def pecat_sopir(id):
     nama = sopir.name
     _delete_driver_file(sopir.photo)
     _delete_driver_file(sopir.sim_photo)
+    _delete_driver_file(sopir.ktp_photo)
     db.session.delete(sopir)   # rental lama otomatis dilepas (driver_id jadi NULL)
     db.session.commit()
-    flash(f'Sopir {nama} telah dipecat.')
+    flash(f'Sopir {nama} telah diberhentikan.')
     return redirect(url_for('main.admin_sopir'))
+
+
 
 
 @bp.route('/register', methods=['GET', 'POST'])
@@ -3436,9 +4140,10 @@ def logout():
     return redirect(url_for('main.login'))
 
 
-# =========================================================
+
+# ═════════════════════════════════════════════════════════════
 #   HALAMAN ADMIN: LIVE TRACKING
-# =========================================================
+# ═════════════════════════════════════════════════════════════
 @bp.route('/admin/tracking')
 @admin_required
 def admin_tracking():
