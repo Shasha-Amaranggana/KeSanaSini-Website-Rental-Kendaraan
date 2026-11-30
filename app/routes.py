@@ -29,6 +29,9 @@ from werkzeug.utils import secure_filename
 from werkzeug.datastructures import MultiDict
 # Mengimpor wraps untuk mempertahankan informasi fungsi decorator.
 from functools import wraps
+
+# ABC dan abstractmethod untuk abstract class dan interface.
+from abc import ABC, abstractmethod
 # Mengimpor database dan OAuth dari aplikasi.
 from app import db, oauth
 # Mengelola token bertanda tangan dan memeriksa masa berlakunya.
@@ -1791,46 +1794,46 @@ def _notifikasi_sudah_ada(rental, category):
 # ═════════════════════════════════════════════════════════════
 #   MEMERIKSA PENGINGAT DAN DENDA
 # ═════════════════════════════════════════════════════════════
-def periksa_pengingat_dan_denda(user_id=None):
-    """
-    Memeriksa pengingat pembayaran, pengembalian, dan denda.
-    Pengingat H-3 hari yang sudah ada tetap dipertahankan.
-    """
-    now = datetime.now()
-    today_start = datetime(
-        now.year,
-        now.month,
-        now.day
-    )
+# [OOP - ABSTRACT CLASS (TEMPLATE METHOD)]:
+# Kerangka pemeriksaan yang sama untuk semua aturan pengingat.
+# Turunan wajib mengisi select() dan handle().
+# Prinsip SOLID: Open/Closed (aturan baru = class baru) dan Liskov
+# (semua turunan bisa dipakai lewat ReminderRule).
+class ReminderRule(ABC):
 
-    jumlah_baru = 0
+    @abstractmethod
+    def select(self, user_id):
+        # Mengambil pesanan yang perlu diperiksa oleh aturan ini.
+        raise NotImplementedError
 
-    # =====================================================
-    # 1. PEMBAYARAN
-    #    H-1 jam, H-30 menit, dan pembatalan otomatis
-    # =====================================================
-    pembayaran_query = Rental.query.filter(
-        Rental.status == Rental.STATUS_MENUNGGU_BAYAR,
-        Rental.payment_status != 'Lunas',
-    )
+    @abstractmethod
+    def handle(self, rental, now):
+        # Memproses satu pesanan, mengembalikan jumlah notifikasi/perubahan baru.
+        raise NotImplementedError
 
-    if user_id is not None:
-        pembayaran_query = pembayaran_query.filter(
-            Rental.user_id == user_id
+    def run(self, user_id, now):
+        # Method konkret yang dipakai bersama oleh semua turunan.
+        return sum(self.handle(r, now) for r in self.select(user_id).all())
+
+
+# Aturan 1: pengingat pembayaran H-1 jam, H-30 menit, dan pembatalan otomatis.
+class PaymentReminderRule(ReminderRule):
+
+    def select(self, user_id):
+        query = Rental.query.filter(
+            Rental.status == Rental.STATUS_MENUNGGU_BAYAR,
+            Rental.payment_status != 'Lunas',
         )
+        if user_id is not None:
+            query = query.filter(Rental.user_id == user_id)
+        return query
 
-    for rental in pembayaran_query.all():
+    def handle(self, rental, now):
         deadline = rental.created_at + timedelta(hours=24)
 
         # Batalkan pesanan yang sudah melewati tenggat.
         if now >= deadline:
-            if batalkan_pesanan_kedaluwarsa(
-                rental,
-                commit=False
-            ):
-                jumlah_baru += 1
-
-            continue
+            return 1 if batalkan_pesanan_kedaluwarsa(rental, commit=False) else 0
 
         sisa = deadline - now
         kategori = None
@@ -1843,32 +1846,23 @@ def periksa_pengingat_dan_denda(user_id=None):
         elif timedelta(0) < sisa <= timedelta(minutes=30):
             kategori = Notification.CATEGORY_PAYMENT_30M
 
-        if (
-            kategori
-            and not _notifikasi_sudah_ada(rental, kategori)
-        ):
-            db.session.add(
-                Notification.payment_reminder(
-                    rental,
-                    kategori
-                )
-            )
-            jumlah_baru += 1
+        if kategori and not _notifikasi_sudah_ada(rental, kategori):
+            db.session.add(Notification.payment_reminder(rental, kategori))
+            return 1
+        return 0
 
-    # =====================================================
-    # 2. PENGEMBALIAN KENDARAAN
-    #    H-24 jam dan H-3 jam
-    # =====================================================
-    pemakaian_query = Rental.query.filter_by(
-        status=Rental.STATUS_DIPAKAI
-    )
 
-    if user_id is not None:
-        pemakaian_query = pemakaian_query.filter(
-            Rental.user_id == user_id
-        )
+# Aturan 2: pengingat pengembalian H-24 jam, H-3 jam, H-3 hari, dan denda terlambat.
+class ReturnReminderRule(ReminderRule):
 
-    for rental in pemakaian_query.all():
+    def select(self, user_id):
+        query = Rental.query.filter_by(status=Rental.STATUS_DIPAKAI)
+        if user_id is not None:
+            query = query.filter(Rental.user_id == user_id)
+        return query
+
+    def handle(self, rental, now):
+        jumlah = 0
         sisa = rental.return_deadline - now
 
         if sisa > timedelta(0):
@@ -1882,33 +1876,23 @@ def periksa_pengingat_dan_denda(user_id=None):
             elif timedelta(0) < sisa <= timedelta(hours=3):
                 kategori = Notification.CATEGORY_RETURN_3H
 
-            if (
-                kategori
-                and not _notifikasi_sudah_ada(rental, kategori)
-            ):
+            if kategori and not _notifikasi_sudah_ada(rental, kategori):
                 db.session.add(
-                    Notification.return_deadline_reminder(
-                        rental,
-                        kategori
-                    )
-                )
-                jumlah_baru += 1
+                    Notification.return_deadline_reminder(rental, kategori))
+                jumlah += 1
 
             # Pengingat lama H-3 hari tetap berjalan.
             if (
                 rental.is_due_soon
                 and not _notifikasi_sudah_ada(
-                    rental,
-                    Notification.CATEGORY_REMINDER
-                )
+                    rental, Notification.CATEGORY_REMINDER)
             ):
-                db.session.add(
-                    Notification.return_reminder(rental)
-                )
-                jumlah_baru += 1
+                db.session.add(Notification.return_reminder(rental))
+                jumlah += 1
 
         # Kendaraan belum dikembalikan setelah tenggat.
         elif rental.is_overdue:
+            today_start = datetime(now.year, now.month, now.day)
             sudah_ada_hari_ini = Notification.query.filter(
                 Notification.user_id == rental.user_id,
                 Notification.rental_id == rental.id,
@@ -1918,30 +1902,53 @@ def periksa_pengingat_dan_denda(user_id=None):
 
             # Pertahankan aturan lama: maksimal satu peringatan per hari.
             if not sudah_ada_hari_ini:
-                db.session.add(
-                    Notification.overdue_warning(rental)
-                )
-                jumlah_baru += 1
+                db.session.add(Notification.overdue_warning(rental))
+                jumlah += 1
 
-    # =====================================================
-    # 3. PESANAN SUDAH DIBAYAR TAPI TIDAK DIAMBIL
-    # =====================================================
-    belum_diambil_query = Rental.query.filter(
-        Rental.status.in_([
-            Rental.STATUS_MENUNGGU_KONFIRMASI,
-            Rental.STATUS_PENGAMBILAN,
-        ]),
-        Rental.end_date <= now.date(),
-    )
+        return jumlah
 
-    if user_id is not None:
-        belum_diambil_query = belum_diambil_query.filter(
-            Rental.user_id == user_id
+
+# Aturan 3: pesanan sudah dibayar tapi kendaraan tidak diambil.
+class PickupExpiredRule(ReminderRule):
+
+    def select(self, user_id):
+        query = Rental.query.filter(
+            Rental.status.in_([
+                Rental.STATUS_MENUNGGU_KONFIRMASI,
+                Rental.STATUS_PENGAMBILAN,
+            ]),
+            Rental.end_date <= datetime.now().date(),
         )
+        if user_id is not None:
+            query = query.filter(Rental.user_id == user_id)
+        return query
 
-    for rental in belum_diambil_query.all():
-        if batalkan_pesanan_tidak_diambil(rental, commit=False):
-            jumlah_baru += 1
+    def handle(self, rental, now):
+        return 1 if batalkan_pesanan_tidak_diambil(rental, commit=False) else 0
+
+
+# [SOLID - DEPENDENCY INVERSION]: layanan hanya tahu ReminderRule,
+# bukan isi tiap aturan. Aturan baru cukup ditambahkan ke daftar.
+class ReminderService:
+
+    def __init__(self, rules):
+        self._rules = list(rules)
+
+    def check(self, user_id=None):
+        now = datetime.now()
+        return sum(rule.run(user_id, now) for rule in self._rules)
+
+
+def periksa_pengingat_dan_denda(user_id=None):
+    """
+    Memeriksa pengingat pembayaran, pengembalian, dan denda.
+    Pengingat H-3 hari yang sudah ada tetap dipertahankan.
+    """
+    jumlah_baru = ReminderService([
+        PaymentReminderRule(),
+        ReturnReminderRule(),
+        PickupExpiredRule(),
+    ]).check(user_id)
 
     if jumlah_baru:
         db.session.commit()
@@ -3328,10 +3335,16 @@ class ValidationError(Exception):
 # [OOP - ABSTRAKSI: TEMPLATE DESIGN PATTERN & BASE SERVICE]
 # Kelas abstrak layanan yang menyediakan operasi standar (search, paginate, find,
 # get_or_404, set_active). Atribut 'model' diisi secara dinamis oleh kelas turunan.
-class BaseUserService:
+class BaseUserService(ABC):
     """Logika umum: daftar -> cari -> pilih -> ubah status."""
-    model = None            # diisi oleh kelas turunan
     PER_PAGE = 8
+
+    # [OOP - ABSTRACT CLASS]: 'model' wajib diisi kelas turunan
+    # (mis. model = Customer). Kelas ini tidak bisa dibuat langsung.
+    @property
+    @abstractmethod
+    def model(self):
+        raise NotImplementedError
 
     def base_query(self):
         return self.model.query.filter(self.model.role == self.model.ROLE)
@@ -3410,7 +3423,23 @@ class CustomerService(BaseUserService):
 
 # [OOP - ENKAPSULASI]: Semua penyimpanan foto profil & dokumen identitas akun
 # dipusatkan di satu kelas supaya dipakai bersama oleh Pelanggan dan Admin.
-class ProfileFileStore:
+# [OOP - INTERFACE]: kontrak penyimpanan file (hanya 2 kemampuan).
+# Prinsip SOLID: Interface Segregation dan Dependency Inversion.
+class FileStore(ABC):
+
+    @abstractmethod
+    def save(self, file_storage, sub, prefix):
+        # Menyimpan file dan mengembalikan nama file yang tersimpan.
+        raise NotImplementedError
+
+    @abstractmethod
+    def delete(self, filename, sub):
+        # Menghapus file yang tersimpan.
+        raise NotImplementedError
+
+
+# [OOP - IMPLEMENTASI INTERFACE]: penyimpanan ke folder static/uploads.
+class ProfileFileStore(FileStore):
     """Simpan / hapus foto profil (uploads/profil) dan KTP/SIM (uploads/dokumen_akun)."""
     IMAGE_EXT = {'jpg', 'jpeg', 'png', 'webp'}
     MAX_SIZE = 3 * 1024 * 1024  # 3 MB

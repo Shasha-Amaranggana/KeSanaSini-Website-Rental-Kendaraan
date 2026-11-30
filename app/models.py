@@ -63,8 +63,57 @@ class StandardRentalPricing(AbstractRentalPricing):
         )
 
 
+# [OOP - INTERFACE]: kontrak satu komponen biaya (hanya satu method abstrak, tanpa logika).
+# Prinsip SOLID: Interface Segregation (kontrak kecil) dan Open/Closed
+# (biaya baru cukup dibuat sebagai class baru tanpa mengubah class lama).
+class CostComponent(ABC):
+
+    @abstractmethod
+    def cost(self, rental):
+        # Setiap komponen biaya harus mengembalikan nominal biayanya.
+        raise NotImplementedError
+
+
+# [OOP - POLIMORFISME]: setiap komponen mengimplementasikan cost() dengan caranya sendiri.
+class VehicleCost(CostComponent):
+    def cost(self, rental):
+        return rental.vehicle_cost
+
+
+class DriverCost(CostComponent):
+    def cost(self, rental):
+        return rental.driver_cost
+
+
+class AccessoriesCost(CostComponent):
+    def cost(self, rental):
+        return rental.accessories_cost
+
+
+class InsuranceCost(CostComponent):
+    def cost(self, rental):
+        return rental.insurance_cost
+
+
+# Menghitung total dari daftar komponen biaya yang diberikan.
+# [SOLID - DEPENDENCY INVERSION]: bergantung pada CostComponent, bukan pada biaya konkret.
+# Hasilnya sama persis dengan StandardRentalPricing.
+class ComponentRentalPricing(AbstractRentalPricing):
+
+    def __init__(self, components):
+        self._components = list(components)
+
+    def calculate_total(self, rental):
+        return sum(c.cost(rental) for c in self._components)
+
+
 # Objek ini digunakan oleh Rental untuk menghitung total biaya.
-_RENTAL_PRICING = StandardRentalPricing()
+_RENTAL_PRICING = ComponentRentalPricing([
+    VehicleCost(),
+    DriverCost(),
+    AccessoriesCost(),
+    InsuranceCost(),
+])
 
 
 
