@@ -31,6 +31,149 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timedelta
 # ↓ Mengimpor fungsi matematika, misalnya pembulatan ke atas menggunakan math.ceil().
 import math
+# ↓ Logging bawaan Python, dipakai untuk mencatat data rusak yang ditemukan saat membaca.
+import logging
+_log = logging.getLogger(__name__)
+
+
+
+# ═════════════════════════════════════════════════════════════
+#   A2.  |   EXCEPTION KHUSUS APLIKASI
+# ═════════════════════════════════════════════════════════════
+# Hierarki exception diletakkan di models.py karena model adalah penjaga aturan bisnis:
+# aturan yang dilanggar harus ditolak di tempat data dibuat/diubah (setter dan method
+# perilaku), bukan hanya di route. routes.py cukup mengimpor kelas-kelas ini dan
+# menangkap AppError di satu handler terpusat.
+#
+# Prinsip:
+#   1. Kode yang MENDETEKSI pelanggaran aturan hanya melakukan `raise`.
+#   2. Kode yang BISA berbuat sesuatu (rollback, tampilkan pesan) baru melakukan `except`.
+#   3. Jalur BACA (property yang dipakai di template/setiap request) tetap toleran
+#      terhadap data lama yang rusak, tetapi mencatat peringatan ke log, tidak diam-diam.
+#
+# Hierarki:
+#   AppError
+#   ├─ InputValidationError (422)  : InvalidRatingError, InvalidDateRangeError, InvalidTimeError,
+#   │                                InvalidAccessoryError, InvalidInsuranceError
+#   ├─ EntityNotFoundError (404)
+#   ├─ BusinessRuleError (409)     : InvalidStatusTransitionError, CancellationNotAllowedError,
+#   │                                RefundNotEligibleError, ReviewNotAllowedError,
+#   │                                DriverUnavailableError, VehicleUnavailableError
+#   ├─ DataConflictError (409)     : data bentrok saat disimpan (unique/foreign key)
+#   ├─ DatabaseOperationError (500): kegagalan database lain
+#   └─ FileStorageError (500)      : gagal menulis/menyalin berkas dokumen
+class AppError(Exception):
+    """Induk semua error aplikasi. Handler di routes.py cukup mengenali kelas ini."""
+    code = 'APP_ERROR'
+    http_status = 500
+    default_message = 'Terjadi kesalahan pada sistem. Silakan coba lagi.'
+
+    def __init__(self, message=None, *, redirect_to=None, details=None):
+        self.message = message or self.default_message
+        # Halaman tujuan setelah pesan error ditampilkan (opsional, diisi oleh route).
+        self.redirect_to = redirect_to
+        # Data tambahan untuk log/JSON, tidak ditampilkan di flash.
+        self.details = details or {}
+        super().__init__(self.message)
+
+    def to_dict(self):
+        return {'error': {'code': self.code, 'message': self.message,
+                          'details': self.details}}
+
+
+# ---- Input dari pengguna tidak valid ----
+class InputValidationError(AppError):
+    code = 'VALIDATION_ERROR'
+    http_status = 422
+    default_message = 'Data yang dimasukkan tidak valid.'
+
+class InvalidRatingError(InputValidationError):
+    code = 'INVALID_RATING'
+
+class InvalidDateRangeError(InputValidationError):
+    code = 'INVALID_DATE_RANGE'
+
+class InvalidTimeError(InputValidationError):
+    code = 'INVALID_TIME'
+
+class InvalidAccessoryError(InputValidationError):
+    code = 'INVALID_ACCESSORY'
+
+class InvalidInsuranceError(InputValidationError):
+    code = 'INVALID_INSURANCE'
+
+
+# ---- Data tidak ditemukan ----
+class EntityNotFoundError(AppError):
+    code = 'NOT_FOUND'
+    http_status = 404
+    default_message = 'Data yang dicari tidak ditemukan.'
+
+
+# ---- Aturan bisnis dilanggar (input benar, tetapi kondisi tidak mengizinkan) ----
+class BusinessRuleError(AppError):
+    code = 'BUSINESS_RULE'
+    http_status = 409
+    default_message = 'Aksi ini tidak diizinkan pada kondisi saat ini.'
+
+class InvalidStatusTransitionError(BusinessRuleError):
+    code = 'INVALID_TRANSITION'
+
+class CancellationNotAllowedError(BusinessRuleError):
+    code = 'CANCEL_NOT_ALLOWED'
+
+class RefundNotEligibleError(BusinessRuleError):
+    code = 'REFUND_NOT_ELIGIBLE'
+
+class ReviewNotAllowedError(BusinessRuleError):
+    code = 'REVIEW_NOT_ALLOWED'
+
+class DriverUnavailableError(BusinessRuleError):
+    code = 'DRIVER_UNAVAILABLE'
+
+class VehicleUnavailableError(BusinessRuleError):
+    code = 'VEHICLE_UNAVAILABLE'
+
+
+# ---- Masalah data, database, dan berkas ----
+class DataConflictError(AppError):
+    code = 'DATA_CONFLICT'
+    http_status = 409
+    default_message = ('Data bentrok dengan data lain yang baru saja disimpan. '
+                       'Silakan muat ulang halaman lalu coba lagi.')
+
+class DatabaseOperationError(AppError):
+    code = 'DATABASE_ERROR'
+    http_status = 500
+    default_message = 'Data gagal disimpan. Silakan coba lagi.'
+
+class FileStorageError(AppError):
+    code = 'FILE_STORAGE_ERROR'
+    http_status = 500
+    default_message = 'Berkas gagal disimpan. Silakan coba lagi.'
+
+
+# ---- Fungsi validasi kecil yang dipakai berulang oleh setter di bawah ----
+# Memastikan jam berformat HH:MM (contoh 09:30). Raise InvalidTimeError jika tidak.
+def _cek_jam(nilai, label):
+    try:
+        datetime.strptime(nilai, '%H:%M')
+    except (ValueError, TypeError) as e:
+        raise InvalidTimeError(
+            f'Format {label} harus HH:MM, contoh 10:00.',
+            details={'value': nilai}
+        ) from e
+    return nilai
+
+
+# Memastikan rating berupa bilangan bulat 1-5. boleh_kosong=True untuk rating sopir.
+def _cek_rating(nilai, label, boleh_kosong=False):
+    if nilai is None and boleh_kosong:
+        return None
+    # bool adalah turunan int di Python (True == 1), jadi ditolak secara eksplisit.
+    if isinstance(nilai, bool) or not isinstance(nilai, int) or not 1 <= nilai <= 5:
+        raise InvalidRatingError(f'{label} harus bilangan bulat 1 sampai 5.')
+    return nilai
 
 
 
@@ -403,6 +546,13 @@ class Vehicle(db.Model):
     def get_price_per_day(self):
         return self.__price_per_day
     def set_price_per_day(self, value):
+        # Harga negatif akan merusak seluruh perhitungan total dan denda.
+        try:
+            angka = float(value)
+        except (TypeError, ValueError) as e:
+            raise InputValidationError('Harga sewa per hari harus berupa angka.') from e
+        if angka < 0:
+            raise InputValidationError('Harga sewa per hari tidak boleh negatif.')
         self.__price_per_day = value
     price_per_day = synonym("_Vehicle__price_per_day", descriptor=property(get_price_per_day, set_price_per_day))
     
@@ -901,7 +1051,8 @@ class Rental(db.Model):
     def get_pickup_time(self):
         return self.__pickup_time
     def set_pickup_time(self, value):
-        self.__pickup_time = value
+        # Format jam divalidasi di sini agar jam rusak tidak pernah masuk database.
+        self.__pickup_time = _cek_jam(value, 'jam pengambilan')
     pickup_time = synonym("_Rental__pickup_time", descriptor=property(get_pickup_time, set_pickup_time))
     
     __return_time         = db.Column("return_time", db.String(5), nullable=False, default='10:00')
@@ -909,7 +1060,7 @@ class Rental(db.Model):
     def get_return_time(self):
         return self.__return_time
     def set_return_time(self, value):
-        self.__return_time = value
+        self.__return_time = _cek_jam(value, 'jam pengembalian')
     return_time = synonym("_Rental__return_time", descriptor=property(get_return_time, set_return_time))
 
     
@@ -918,6 +1069,12 @@ class Rental(db.Model):
     def get_status(self):
         return self.__status
     def set_status(self, value):
+        # Status di luar daftar resmi ditolak, termasuk jika diisi langsung tanpa change_status().
+        if value not in self.ALL_STATUS:
+            raise InvalidStatusTransitionError(
+                f'Status "{value}" tidak dikenal.',
+                details={'allowed': self.ALL_STATUS}
+            )
         self.__status = value
     status = synonym("_Rental__status", descriptor=property(get_status, set_status))
     
@@ -948,6 +1105,9 @@ class Rental(db.Model):
     def get_payment_status(self):
         return self.__payment_status
     def set_payment_status(self, value):
+        # Hanya tiga nilai yang dipakai aplikasi; nilai lain pasti salah ketik.
+        if value not in ('Lunas', 'Belum Lunas', 'Menunggu Konfirmasi'):
+            raise InputValidationError(f'Status pembayaran "{value}" tidak dikenal.')
         self.__payment_status = value
     payment_status = synonym("_Rental__payment_status", descriptor=property(get_payment_status, set_payment_status))
     
@@ -956,6 +1116,9 @@ class Rental(db.Model):
     def get_cancellation_reason(self):
         return self.__cancellation_reason
     def set_cancellation_reason(self, value):
+        # Kolom hanya menampung 500 karakter; None berarti alasan dihapus.
+        if value is not None and len(str(value)) > 500:
+            raise InputValidationError('Alasan pembatalan maksimal 500 karakter.')
         self.__cancellation_reason = value
     cancellation_reason = synonym("_Rental__cancellation_reason", descriptor=property(get_cancellation_reason, set_cancellation_reason))
 
@@ -975,6 +1138,17 @@ class Rental(db.Model):
     def get_accessories(self):
         return self.__accessories
     def set_accessories(self, value):
+        # Setiap kode aksesori harus dikenal. Sebelumnya kode asing dibuang diam-diam
+        # oleh accessory_keys sehingga pelanggan mengira aksesori terpesan.
+        kode_asing = [
+            k for k in (value or '').split(',')
+            if k and k not in self.ACCESSORIES
+        ]
+        if kode_asing:
+            raise InvalidAccessoryError(
+                f'Aksesori tidak dikenal: {", ".join(kode_asing)}.',
+                details={'allowed': list(self.ACCESSORIES)}
+            )
         self.__accessories = value
     accessories = synonym("_Rental__accessories", descriptor=property(get_accessories, set_accessories))
     
@@ -983,6 +1157,12 @@ class Rental(db.Model):
     def get_insurance(self):
         return self.__insurance
     def set_insurance(self, value):
+        # Asuransi tak dikenal sebelumnya dihitung Rp0 (celah harga). Sekarang ditolak.
+        if value not in self.INSURANCES:
+            raise InvalidInsuranceError(
+                f'Asuransi "{value}" tidak dikenal.',
+                details={'allowed': list(self.INSURANCES)}
+            )
         self.__insurance = value
     insurance = synonym("_Rental__insurance", descriptor=property(get_insurance, set_insurance))
     
@@ -1138,6 +1318,10 @@ class Rental(db.Model):
     @property
     def vehicle_cost(self):
         # Harga kendaraan dikalikan lama penyewaan.
+        if self.vehicle is None:
+            # Tanpa guard ini muncul AttributeError mentah, bahkan saat flush (lihat
+            # TransactionTotalService) sehingga seluruh commit gagal tanpa penjelasan.
+            raise EntityNotFoundError('Kendaraan pada pesanan ini tidak ditemukan.')
         return self.duration_days * self.vehicle.price_per_day
 
     @property
@@ -1153,7 +1337,12 @@ class Rental(db.Model):
     @property
     def insurance_cost(self):
         # Menghitung biaya asuransi sesuai pilihan dan durasi sewa.
-        price = self.INSURANCES.get(self.insurance or 'dasar', ('', 0))[1]
+        kode = self.insurance or 'dasar'
+        if kode not in self.INSURANCES:
+            # Jalur baca tetap toleran (data lama), tetapi tidak lagi diam-diam.
+            _log.warning('Asuransi tidak dikenal pada pesanan %s: %r (dihitung Rp0).',
+                        self.id, kode)
+        price = self.INSURANCES.get(kode, ('', 0))[1]
         return price * self.duration_days
 
     # ABSTRAKSI:
@@ -1185,6 +1374,11 @@ class Rental(db.Model):
         try:
             jam = datetime.strptime(self.return_time or '10:00', '%H:%M').time()
         except ValueError:
+            # Properti ini dipakai di setiap request dan template, jadi sengaja TIDAK
+            # raise: satu baris data rusak tidak boleh membuat seluruh situs error.
+            # Validasi ketat dilakukan saat menulis (set_return_time). Di sini cukup dicatat.
+            _log.warning('Jam pengembalian tidak valid pada pesanan %s: %r. Memakai 10:00.',
+                        self.id, self.return_time)
             jam = datetime.strptime('10:00', '%H:%M').time()
         return datetime.combine(self.end_date, jam)
 
@@ -1232,6 +1426,8 @@ class Rental(db.Model):
     @property
     def fine_per_day(self):
         # Denda harian terdiri dari harga kendaraan dan biaya administrasi.
+        if self.vehicle is None:
+            raise EntityNotFoundError('Kendaraan pada pesanan ini tidak ditemukan.')
         return self.vehicle.price_per_day + self.FINE_ADMIN_FEE
 
     def _late_days_at(self, moment):
@@ -1282,8 +1478,20 @@ class Rental(db.Model):
     # denda, dan pencatatan riwayat perubahan status.
     def change_status(self, new_status):
         # Mengubah status sekaligus menjalankan proses yang terkait.
-        if new_status not in self.ALL_STATUS or new_status == self.status:
+        # Status yang tidak dikenal adalah kesalahan pemanggil, bukan no-op: raise.
+        if new_status not in self.ALL_STATUS:
+            raise InvalidStatusTransitionError(
+                f'Status "{new_status}" tidak dikenal.',
+                details={'allowed': self.ALL_STATUS}
+            )
+        # Status yang sama tetap dianggap no-op (mengembalikan None) seperti semula.
+        if new_status == self.status:
             return None
+
+        # Perpindahan dari/ke "Sedang Dipakai" mengubah lokasi kendaraan, jadi kendaraan
+        # harus ada. Dicek di awal sebelum ada atribut yang diubah.
+        if self.vehicle is None and self.STATUS_DIPAKAI in (new_status, self.status):
+            raise EntityNotFoundError('Kendaraan pada pesanan ini tidak ditemukan.')
 
         old_status = self.status
 
@@ -1510,6 +1718,11 @@ class RentalCancellation(db.Model):
     def get_reason(self):
         return self.__reason
     def set_reason(self, value):
+        # Kolom wajib diisi (nullable=False), tetapi string kosong lolos dari database.
+        if not isinstance(value, str) or not value.strip():
+            raise InputValidationError('Alasan pembatalan wajib diisi.')
+        if len(value) > 500:
+            raise InputValidationError('Alasan pembatalan maksimal 500 karakter.')
         self.__reason = value
     reason = synonym("_RentalCancellation__reason", descriptor=property(get_reason, set_reason))
 
@@ -1519,6 +1732,9 @@ class RentalCancellation(db.Model):
     def get_initiated_by(self):
         return self.__initiated_by
     def set_initiated_by(self, value):
+        # Hanya tiga pihak yang boleh mengajukan pembatalan.
+        if value not in ('customer', 'admin', 'system'):
+            raise InputValidationError(f'Pengaju pembatalan "{value}" tidak dikenal.')
         self.__initiated_by = value
     initiated_by = synonym("_RentalCancellation__initiated_by", descriptor=property(get_initiated_by, set_initiated_by))
 
@@ -1527,6 +1743,12 @@ class RentalCancellation(db.Model):
     def get_status(self):
         return self.__status
     def set_status(self, value):
+        # Status harus salah satu dari lima konstanta di atas.
+        if value not in (
+            self.STATUS_DIAJUKAN, self.STATUS_DISETUJUI, self.STATUS_DITOLAK,
+            self.STATUS_MENUNGGU_REFUND, self.STATUS_DANA_DIKEMBALIKAN,
+        ):
+            raise InvalidStatusTransitionError(f'Status pembatalan "{value}" tidak dikenal.')
         self.__status = value
     status = synonym("_RentalCancellation__status", descriptor=property(get_status, set_status))
 
@@ -1584,6 +1806,14 @@ class RentalCancellation(db.Model):
     def get_refund_amount(self):
         return self.__refund_amount
     def set_refund_amount(self, value):
+        # None berarti tidak ada refund. Selain itu harus angka dan tidak negatif.
+        if value is not None:
+            try:
+                angka = int(value)
+            except (TypeError, ValueError) as e:
+                raise RefundNotEligibleError('Nominal refund harus berupa angka.') from e
+            if angka < 0:
+                raise RefundNotEligibleError('Nominal refund tidak boleh negatif.')
         self.__refund_amount = value
     refund_amount = synonym("_RentalCancellation__refund_amount", descriptor=property(get_refund_amount, set_refund_amount))
 
@@ -1647,9 +1877,14 @@ class RentalCancellation(db.Model):
     # Mengenkapsulasi perubahan state saat Admin menyetujui permohonan
     # pembatalan yang diajukan oleh pelanggan.
     def approve(self, refund_amount=None, timestamp=None):
+        # Guard state: hanya permohonan pelanggan yang masih menunggu yang boleh disetujui.
+        # Tanpa ini, memanggil approve() dua kali akan menimpa timestamp dan status diam-diam.
+        if not self.is_pending:
+            raise CancellationNotAllowedError('Permohonan ini tidak lagi menunggu persetujuan.')
         waktu = timestamp or datetime.now()
         self.approved_at = waktu
         self.cancelled_at = waktu
+        # Nominal divalidasi oleh set_refund_amount (angka, tidak negatif).
         self.refund_amount = refund_amount
         self.status = (
             self.STATUS_MENUNGGU_REFUND
@@ -1661,6 +1896,9 @@ class RentalCancellation(db.Model):
     # Mengenkapsulasi perubahan state saat Admin menolak permohonan
     # pembatalan pelanggan beserta catatan alasan penolakan (admin_note).
     def reject(self, admin_note=None, timestamp=None):
+        # Guard state yang sama dengan approve().
+        if not self.is_pending:
+            raise CancellationNotAllowedError('Permohonan ini tidak lagi dapat ditolak.')
         waktu = timestamp or datetime.now()
         self.rejected_at = waktu
         self.status = self.STATUS_DITOLAK
@@ -1670,11 +1908,34 @@ class RentalCancellation(db.Model):
     # Mengenkapsulasi perubahan state saat Admin mengonfirmasi bahwa dana
     # refund telah dikembalikan kepada pelanggan.
     def mark_refunded(self, nominal=None, timestamp=None):
+        # Refund tidak boleh dicatat dua kali.
+        if self.refunded_at is not None or self.status == self.STATUS_DANA_DIKEMBALIKAN:
+            raise RefundNotEligibleError('Dana untuk pembatalan ini sudah dikembalikan.')
+        # Refund hanya untuk pembatalan yang sudah disetujui.
+        if self.status not in (self.STATUS_DISETUJUI, self.STATUS_MENUNGGU_REFUND):
+            raise RefundNotEligibleError(
+                'Refund hanya bisa dicatat untuk pembatalan yang sudah disetujui.'
+            )
+        # Harus ada nominal yang dikembalikan, dari argumen atau dari data persetujuan.
+        if nominal is None and self.refund_amount is None:
+            raise RefundNotEligibleError('Tidak ada dana yang perlu dikembalikan.')
         waktu = timestamp or datetime.now()
         if nominal is not None:
-            self.refund_amount = int(nominal)
+            try:
+                nominal = int(nominal)
+            except (TypeError, ValueError) as e:
+                raise RefundNotEligibleError('Nominal refund harus berupa angka.') from e
+            if nominal <= 0:
+                raise RefundNotEligibleError('Nominal refund harus lebih dari 0.')
+            # Tidak boleh mengembalikan lebih dari yang disetujui saat pembatalan.
+            if self.refund_amount is not None and nominal > self.refund_amount:
+                raise RefundNotEligibleError(
+                    'Nominal refund melebihi dana yang disetujui.',
+                    details={'max': self.refund_amount}
+                )
+            self.refund_amount = nominal
         self.refunded_at = waktu
-        self.status = self.STATUS_DANA_DIKEMBALIKAN
+        self.status = self.STATUS_DANA_DIKEMBALIKANN
 
     # [OOP - ENKAPSULASI LOGIKA PEMBENTUKAN TIMELINE]
     # Menyusun tahapan timeline pembatalan berdasarkan pihak pengaju,
@@ -1788,7 +2049,8 @@ class Review(db.Model):
     def get_rating(self):
         return self.__rating
     def set_rating(self, value):
-        self.__rating = value
+        # Rating kendaraan harus bilangan bulat 1-5 (kolom bertipe Integer).
+        self.__rating = _cek_rating(value, 'Rating kendaraan')
     rating = synonym("_Review__rating", descriptor=property(get_rating, set_rating))
 
     # Rating sopir menggunakan skala 1 sampai 5.
@@ -1798,7 +2060,8 @@ class Review(db.Model):
     def get_rating_driver(self):
         return self.__rating_driver
     def set_rating_driver(self, value):
-        self.__rating_driver = value
+        # Rating sopir boleh kosong (None) jika pesanan tanpa sopir.
+        self.__rating_driver = _cek_rating(value, 'Rating sopir', boleh_kosong=True)
     rating_driver = synonym("_Review__rating_driver", descriptor=property(get_rating_driver, set_rating_driver))
 
     __comment     = db.Column("comment", db.Text, nullable=True)
@@ -2507,3 +2770,57 @@ def _rental_total_listener(mapper, connection, rental):
 
 for _evt in ('after_insert', 'after_update', 'after_delete'):
     _sa_event.listen(Rental, _evt, _rental_total_listener)
+
+
+
+# ═════════════════════════════════════════════════════════════
+#   VALIDASI LINTAS-FIELD SAAT PESANAN BARU DISIMPAN
+# ═════════════════════════════════════════════════════════════
+# Aturan yang melibatkan beberapa field/objek tidak bisa dicek di setter, karena urutan
+# pengisian field tidak terjamin (mis. end_date bisa diisi sebelum start_date).
+# Maka dicek sekali di event before_flush, tepat sebelum pesanan BARU ditulis ke database.
+# Jika melanggar, exception dilempar dari db.session.flush()/commit() dan di routes.py
+# ditangani oleh simpan_perubahan() (rollback) lalu handler terpusat (pesan ke pengguna).
+# Hanya pesanan baru (session.new) yang dicek, supaya data lama yang tidak sempurna
+# tidak memblokir admin saat mengubah status.
+def _validasi_rental_baru(session, flush_context, instances):
+    for obj in list(session.new):
+        if not isinstance(obj, Rental):
+            continue
+
+        # 1. Tanggal selesai tidak boleh sebelum tanggal mulai.
+        if (
+            obj.start_date is not None and obj.end_date is not None
+            and obj.end_date < obj.start_date
+        ):
+            raise InvalidDateRangeError(
+                'Tanggal selesai tidak boleh sebelum tanggal mulai.'
+            )
+
+        # 2. Kendaraan harus ada dan masih dioperasikan.
+        # Objek pending belum otomatis memuat relasi, jadi ambil lewat id jika perlu.
+        kendaraan = obj.vehicle or (
+            session.get(Vehicle, obj.vehicle_id) if obj.vehicle_id else None
+        )
+        if kendaraan is None:
+            raise EntityNotFoundError('Kendaraan pesanan tidak ditemukan.')
+        if not kendaraan.is_active:
+            raise VehicleUnavailableError('Kendaraan ini sedang tidak dioperasikan.')
+
+        # 3. Aksesori harus cocok dengan jenis kendaraan (mis. helm hanya untuk motor).
+        # Kode aksesori asing sudah ditolak oleh set_accessories().
+        jenis = (kendaraan.vehicle_type or '').lower()
+        tidak_cocok = [
+            Rental.ACCESSORIES[k][0]
+            for k in (obj.accessories or '').split(',')
+            if k in Rental.ACCESSORY_TYPES and jenis not in Rental.ACCESSORY_TYPES[k]
+        ]
+        if tidak_cocok:
+            raise InvalidAccessoryError(
+                f'Aksesori tidak cocok untuk {jenis or "kendaraan ini"}: '
+                f'{", ".join(tidak_cocok)}.'
+            )
+
+
+# Dipasang pada kelas Session sehingga berlaku untuk db.session.
+_sa_event.listen(_SaSession, 'before_flush', _validasi_rental_baru)
