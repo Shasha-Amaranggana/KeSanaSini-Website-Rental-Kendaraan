@@ -34,6 +34,9 @@ import math
 # ↓ Logging bawaan Python, dipakai untuk mencatat data rusak yang ditemukan saat membaca.
 import logging
 _log = logging.getLogger(__name__)
+# ↓ Alat GENERICS: TypeVar (variabel tipe) dan Generic (induk kelas generik),
+#   Callable untuk type hint fungsi/lambda yang dikirim sebagai argumen. Lihat bagian O.
+from typing import Any, Callable, Generic, Iterator, TypeVar
 
 
 
@@ -669,6 +672,8 @@ class Vehicle(db.Model):
         # Menggabungkan merek dan model kendaraan.
         return f"{self.brand} {self.model}"
 
+    # [KOLEKSI - LIST]: teks "AC, Audio, GPS" dipecah menjadi list lewat list comprehension.
+    # List dipilih karena urutan fasilitas ingin tetap seperti yang ditulis admin.
     @property
     def facility_list(self):
         # Mengubah daftar fasilitas dari teks menjadi list.
@@ -712,6 +717,9 @@ class Vehicle(db.Model):
             return 0
         return round(self.rating_count(star) / len(self.reviews) * 100)
 
+    # [KOLEKSI - URUTAN KHUSUS + LAMBDA]: aturan urut diberikan dari LUAR class lewat key=.
+    # lambda r: r.created_at = "diberi ulasan r, ambil tanggalnya". reverse=True -> terbaru dulu,
+    # lalu slicing [:2] mengambil dua teratas.
     @property
     def latest_reviews(self):
         # Mengambil dua ulasan terbaru.
@@ -877,6 +885,9 @@ class Driver(db.Model):
                 .count())
 
 # [OOP - ENKAPSULASI]: agregasi rating dihitung di dalam class.
+# [KOLEKSI - SET + TUPLE]: set comprehension membuang pasangan (user, kendaraan) yang kembar,
+# sehingga pelanggan yang menyewa kendaraan sama berkali-kali tidak membuat ulasannya
+# terhitung berulang. Isinya tuple karena isi set wajib hashable (list tidak bisa).
     @property
     def avg_rating(self):
         # Menghitung rata-rata ulasan dari kendaraan pada pesanan yang selesai.
@@ -925,6 +936,8 @@ class Rental(db.Model):
     STATUS_SELESAI              = 'Selesai'
     STATUS_BATAL                = 'Batal'
 
+    # [KOLEKSI - LIST]: list dipilih karena URUTAN status penting (alur dari awal sampai selesai)
+    # dan dipakai untuk pengecekan keanggotaan (value in ALL_STATUS).
     # Daftar status yang diperbolehkan dalam proses penyewaan.
     ALL_STATUS = [
         STATUS_MENUNGGU_BAYAR, STATUS_MENUNGGU_KONFIRMASI, 
@@ -932,6 +945,8 @@ class Rental(db.Model):
         STATUS_PENGEMBALIAN, STATUS_SELESAI, STATUS_BATAL
     ]
 
+    # [KOLEKSI - DICT]: pasangan kunci -> nilai (status sekarang -> status berikutnya).
+    # Status berikutnya langsung dicari lewat kunci, tanpa looping satu per satu.
     # Menentukan status berikutnya dalam alur penyewaan.
     ALUR_STATUS = {
         STATUS_MENUNGGU_KONFIRMASI: STATUS_PENGAMBILAN,
@@ -954,7 +969,10 @@ class Rental(db.Model):
     # Biaya sopir per hari.
     DRIVER_FEE = 150000
 
-    # Nama dan harga aksesori.                   
+    # [KOLEKSI - DICT + TUPLE]: kunci = kode aksesori (unik, tidak boleh kembar),
+    # nilai = tuple (nama, harga). Tuple dipakai karena pasangan nama-harga bersifat tetap.
+    # Contoh: ACCESSORIES['kursi_bayi'][1] -> 15000 (langsung ketemu lewat kunci).
+    # Nama dan harga aksesori.
     ACCESSORIES = {
         'kursi_bayi'    :  ('Kursi Bayi (Baby Car Seat)', 15000),
         'phone_holder'  :  ('Phone holder', 5000),
@@ -965,6 +983,7 @@ class Rental(db.Model):
         'box_belakang'  :  ('Box belakang', 15000),
     }
 
+    # [KOLEKSI - DICT BERISI LIST]: satu kode aksesori bisa cocok untuk lebih dari satu jenis.
     # Menentukan jenis kendaraan yang bisa menggunakan setiap aksesori.
     ACCESSORY_TYPES = {
         'kursi_bayi'    :   ['mobil'],
@@ -1274,6 +1293,8 @@ class Rental(db.Model):
     vehicle         = db.relationship('Vehicle', backref=db.backref('rentals', lazy=True))
     driver          = db.relationship('Driver', backref=db.backref('rentals', lazy=True))
 
+    # [KOLEKSI - RELASI ORM]: relasi one-to-many dimuat sebagai LIST objek,
+    # sudah diurutkan oleh database lewat order_by.
     # Menyimpan riwayat perubahan status pesanan.
     status_history = db.relationship(
         'RentalStatusHistory',
@@ -1295,6 +1316,7 @@ class Rental(db.Model):
     # Aturan bisnis pengingat & denda
     REMINDER_DAYS   = 3                         # pengingat mulai H-3 sebelum batas kembali
     FINE_ADMIN_FEE  = 50000                     # denda administrasi per hari keterlambatan
+    # [KOLEKSI - TUPLE]: koordinat (lat, lng) bersifat tetap, jadi memakai tuple (immutable).
     TRACKING_START  = (-0.502106, 117.153709)   # titik awal tracking (Samarinda)
 
 
@@ -1308,6 +1330,8 @@ class Rental(db.Model):
         # Durasi minimal dihitung satu hari.
         return max(1, (self.end_date - self.start_date).days)
 
+    # [KOLEKSI - LIST COMPREHENSION]: teks "bantal,selimut" dipecah lalu disaring,
+    # hanya kode yang terdaftar di dict ACCESSORIES yang dimasukkan ke list.
     @property
     def accessory_keys(self):
         # Mengambil kode aksesori yang valid dari data pesanan.
@@ -1555,6 +1579,8 @@ class Rental(db.Model):
     # Properti terenkapsulasi untuk mengambil objek RentalCancellation terbaru
     # dari relasi one-to-many (cancellations) tanpa mengekspos logika pengurutan
     # secara berulang di layer controller maupun template.
+    # [KOLEKSI - LAMBDA]: max() dengan key=lambda mencari objek dengan id terbesar
+    # dari koleksi cancellations (pembatalan paling baru).
     @property
     def latest_cancellation(self):
         if not self.cancellations:
@@ -1940,6 +1966,8 @@ class RentalCancellation(db.Model):
     # [OOP - ENKAPSULASI LOGIKA PEMBENTUKAN TIMELINE]
     # Menyusun tahapan timeline pembatalan berdasarkan pihak pengaju,
     # status pembatalan, dan kondisi pengembalian dana.
+    # [KOLEKSI - LIST BERISI TUPLE]: setiap tahap = tuple (ikon, label, waktu) yang tetap,
+    # ditampung di list karena tahapnya berurutan dan jumlahnya bisa bertambah (append).
     @property
     def timeline_steps(self):
         """Menyusun timeline berdasarkan aktor, keputusan, dan status refund."""
@@ -2212,6 +2240,8 @@ class Notification(db.Model):
     # ↪  PENGATURAN TAMPILAN NOTIFIKASI
     # ──────────────────────────────────────────────────────────────────────────
     
+    # [KOLEKSI - DICT PRIVATE]: kategori -> gaya tampilan. Dict menggantikan rantai if-elif
+    # yang panjang; menambah kategori baru cukup menambah satu baris kunci.
     # Ikon dan warna teks untuk setiap jenis notifikasi.
     __STYLE = {
         CATEGORY_STATUS             : ('fa-solid fa-bell', 'tone-info'),
@@ -2824,3 +2854,280 @@ def _validasi_rental_baru(session, flush_context, instances):
 
 # Dipasang pada kelas Session sehingga berlaku untuk db.session.
 _sa_event.listen(_SaSession, 'before_flush', _validasi_rental_baru)
+
+
+
+# ═════════════════════════════════════════════════════════════
+#   O.   |   KOLEKSI & GENERICS
+# ═════════════════════════════════════════════════════════════
+# Materi Pertemuan 12 (Koleksi dan Generics) diterapkan pada data KeSanaSini.
+#
+#   KOLEKSI  = WADAH  -> list (berurutan), tuple (tetap), set (unik), dict (kunci -> nilai)
+#   GENERICS = LABEL WADAH -> kelas dengan parameter tipe (T, A, B) yang ditentukan saat dipakai
+#
+# Isi bagian ini:
+#   1. Pasangan[A, B]        : kelas generik dua parameter tipe (wadah dua nilai).
+#   2. KoleksiData[T]        : kelas generik satu parameter tipe; menyimpan objek di dict
+#                              (kode -> objek), menolak kode ganda, cari/saring/urutkan.
+#   3. RingkasanKendaraan    : contoh KESAMAAN objek (__eq__ + __hash__) dan
+#                              URUTAN ALAMI (__lt__).
+#   4. LaporanRental         : memakai semua koleksi + generics untuk laporan penyewaan.
+#
+# Catatan penting:
+#   - Type hint generics di Python hanya PETUNJUK (dibaca manusia, VS Code, mypy),
+#     TIDAK diperiksa saat program berjalan. Berbeda dengan Java yang diperiksa compiler.
+#   - Kelas-kelas di bawah sengaja BUKAN db.Model. Model SQLAlchemy membaca anotasi tipe
+#     sebagai kolom, dan id model masih None sebelum disimpan sehingga tidak aman dipakai
+#     untuk __hash__. Karena itu kesamaan/urutan objek dibuat di kelas biasa.
+
+# [GENERICS - TypeVar]: "variabel tipe", wadah kosong untuk sebuah tipe yang baru
+# ditentukan saat kelas dipakai. Mirip <T>, <A, B> di Java.
+T = TypeVar("T")
+A = TypeVar("A")
+B = TypeVar("B")
+
+
+# ─────────────────────────────────────────────────────────────
+# ↪  O.1  PASANGAN[A, B] - KELAS GENERIK DUA PARAMETER TIPE
+# ─────────────────────────────────────────────────────────────
+# [GENERICS]: satu kelas, banyak kegunaan.
+#   Pasangan[str, int]                -> ("Toyota Avanza", 12)
+#   Pasangan[RingkasanKendaraan, int] -> (objek kendaraan, jumlah disewa)
+# Analogi: toples berlabel. Bentuk toplesnya sama, labelnya (tipe isi) yang berbeda.
+class Pasangan(Generic[A, B]):
+    """Wadah berisi dua nilai: pertama (tipe A) dan kedua (tipe B)."""
+
+    def __init__(self, pertama: A, kedua: B):
+        # [OOP - ENKAPSULASI]: atribut private, hanya bisa dibaca lewat property.
+        self.__pertama = pertama
+        self.__kedua = kedua
+
+    @property
+    def pertama(self) -> A:
+        return self.__pertama
+
+    @property
+    def kedua(self) -> B:
+        return self.__kedua
+
+    def __str__(self) -> str:
+        return f"({self.__pertama}, {self.__kedua})"
+
+    def __repr__(self) -> str:
+        return f"Pasangan({self.__pertama!r}, {self.__kedua!r})"
+
+
+# ─────────────────────────────────────────────────────────────
+# ↪  O.2  KOLEKSIDATA[T] - KELAS GENERIK SATU PARAMETER TIPE
+# ─────────────────────────────────────────────────────────────
+# [GENERICS + KOLEKSI - DICT]: wadah generik yang menyimpan objek bertipe T di dalam dict
+# (kode -> objek). Dict dipilih karena:
+#   - pencarian lewat kode langsung ketemu (hashing), tidak perlu looping dari depan,
+#   - kunci dict tidak boleh kembar, sehingga kode ganda bisa ditolak,
+#   - dict Python menjaga urutan data dimasukkan (sejak Python 3.7).
+# Logika tambah/cari/saring/urutkan ditulis SEKALI, lalu bisa dipakai untuk tipe apa pun:
+#   KoleksiData[RingkasanKendaraan], KoleksiData[Rental], KoleksiData[Driver], dst.
+# Fungsi ambil_kode menentukan atribut mana yang menjadi kunci, misalnya:
+#   KoleksiData(lambda k: k.kode)
+class KoleksiData(Generic[T]):
+    """Wadah generik: menyimpan objek bertipe T dengan kunci kode yang unik."""
+
+    def __init__(self, ambil_kode: Callable[[T], str]):
+        # [KOLEKSI - DICT] + [GENERICS]: label dict[str, T] = kunci teks, nilai bertipe T.
+        self.__data: dict[str, T] = {}
+        self.__ambil_kode = ambil_kode
+
+    def tambah(self, item: T) -> None:
+        # Kode ganda DITOLAK (bukan menimpa diam-diam).
+        # Memakai DataConflictError dari bagian A2 (Exception Handling).
+        kode = self.__ambil_kode(item)
+        if kode in self.__data:
+            raise DataConflictError(f'Kode {kode} sudah dipakai.', details={'kode': kode})
+        self.__data[kode] = item
+
+    def cari(self, kode: str) -> T:
+        # Pencarian langsung lewat kunci dict. KeyError diterjemahkan menjadi
+        # EntityNotFoundError agar pesannya jelas bagi pengguna.
+        try:
+            return self.__data[kode]
+        except KeyError as e:
+            raise EntityNotFoundError(f'Data dengan kode {kode} tidak ditemukan.') from e
+
+    def semua(self) -> list[T]:
+        # Mengembalikan SALINAN berupa list, supaya dict internal tidak bisa diubah dari luar.
+        return list(self.__data.values())
+
+    def saring(self, syarat: Callable[[T], bool]) -> list[T]:
+        # [KOLEKSI - LAMBDA]: syarat dikirim dari luar, contoh:
+        #   koleksi.saring(lambda k: k.jenis == 'Motor')
+        return [item for item in self.__data.values() if syarat(item)]
+
+    def urutkan(self, key: Callable[[T], Any] | None = None,
+                terbalik: bool = False) -> list[T]:
+        # key=None   -> URUTAN ALAMI (memakai __lt__ milik objek T).
+        # key=lambda -> URUTAN KHUSUS dari luar, contoh: key=lambda k: k.nama
+        return sorted(self.__data.values(), key=key, reverse=terbalik)
+
+    # Method khusus (dunder) agar KoleksiData terasa seperti koleksi bawaan Python.
+    def __len__(self) -> int:
+        # len(koleksi)
+        return len(self.__data)
+
+    def __contains__(self, kode: object) -> bool:
+        # 'B 1234 XY' in koleksi
+        return kode in self.__data
+
+    def __iter__(self) -> Iterator[T]:
+        # for item in koleksi: ...
+        return iter(self.__data.values())
+
+
+# ─────────────────────────────────────────────────────────────
+# ↪  O.3  RINGKASANKENDARAAN - KESAMAAN & URUTAN ALAMI OBJEK
+# ─────────────────────────────────────────────────────────────
+# Ringkasan data kendaraan untuk keperluan laporan (bukan tabel database).
+#
+# [KOLEKSI - KESAMAAN OBJEK]: dua ringkasan dianggap SAMA jika plat nomornya sama.
+#   a is b  -> objek yang sama persis di memori (identitas)
+#   a == b  -> dianggap sama menurut __eq__ (plat nomor sama)
+# __eq__ WAJIB berpasangan dengan __hash__ yang dihitung dari data yang sama (plat nomor).
+# Tanpa __hash__, Python menolak objek masuk set/dict (TypeError: unhashable type).
+#
+# [KOLEKSI - URUTAN ALAMI]: __lt__ ("kurang dari") = aturan urut baku di DALAM kelas:
+#   harga per hari termurah dulu; jika harganya sama, urut plat nomor.
+class RingkasanKendaraan:
+    """Data ringkas kendaraan dengan aturan kesamaan dan urutan alami."""
+
+    def __init__(self, kode: str, nama: str, jenis: str, harga_per_hari: int):
+        self.__kode = kode                 # plat nomor (unik & tidak kosong di tabel vehicle)
+        self.__nama = nama
+        self.__jenis = jenis
+        self.__harga_per_hari = harga_per_hari
+
+    # [OOP - FACTORY METHOD]: membuat ringkasan dari objek Vehicle.
+    @classmethod
+    def dari_vehicle(cls, vehicle: "Vehicle") -> "RingkasanKendaraan":
+        return cls(
+            kode=vehicle.vehicle_number,
+            nama=vehicle.full_name,
+            jenis=vehicle.vehicle_type or '',
+            harga_per_hari=int(vehicle.price_per_day or 0),
+        )
+
+    @property
+    def kode(self) -> str:
+        return self.__kode
+
+    @property
+    def nama(self) -> str:
+        return self.__nama
+
+    @property
+    def jenis(self) -> str:
+        return self.__jenis
+
+    @property
+    def harga_per_hari(self) -> int:
+        return self.__harga_per_hari
+
+    def __eq__(self, lain: object) -> bool:
+        # Objek dari kelas lain tidak dibandingkan; serahkan ke Python (NotImplemented).
+        if not isinstance(lain, RingkasanKendaraan):
+            return NotImplemented
+        return self.__kode == lain.__kode
+
+    def __hash__(self) -> int:
+        # Dihitung dari data yang SAMA dengan __eq__ (plat nomor).
+        return hash(self.__kode)
+
+    def __lt__(self, lain: "RingkasanKendaraan") -> bool:
+        # Membandingkan tuple: elemen pertama (harga) dulu, jika seri baru elemen kedua (kode).
+        return (self.__harga_per_hari, self.__kode) < (lain.__harga_per_hari, lain.__kode)
+
+    def __str__(self) -> str:
+        return f"[{self.__kode}] {self.__nama} ({self.__jenis}) - Rp{self.__harga_per_hari:,}".replace(',', '.')
+
+    def __repr__(self) -> str:
+        return f"RingkasanKendaraan({self.__kode!r}, {self.__nama!r})"
+
+
+# ─────────────────────────────────────────────────────────────
+# ↪  O.4  LAPORANRENTAL - LAPORAN PENYEWAAN (SEMUA KOLEKSI + GENERICS)
+# ─────────────────────────────────────────────────────────────
+# Merangkum pesanan yang SAH: sudah Lunas dan tidak Batal
+# (aturan yang sama dengan TransactionTotalService, agar angkanya konsisten).
+#
+# Pemakaian:
+#   laporan = LaporanRental.dari_database()
+#   laporan.total_pendapatan()
+#   laporan.kendaraan_terlaris(3)      -> list[Pasangan[RingkasanKendaraan, int]]
+#   laporan.pendapatan_per_jenis()     -> dict[str, int]
+#   laporan.jenis_kendaraan()          -> list[str]  (dari set, lalu diurutkan)
+class LaporanRental:
+    """Laporan penyewaan dari sekumpulan objek Rental."""
+
+    def __init__(self, daftar_rental: list["Rental"]):
+        # [KOLEKSI - LIST COMPREHENSION]: hanya pesanan lunas, tidak batal, dan
+        # kendaraannya masih ada yang dimasukkan ke laporan.
+        self.__rental_sah: list[Rental] = [
+            r for r in daftar_rental
+            if r.payment_status == 'Lunas'
+            and r.status != Rental.STATUS_BATAL
+            and r.vehicle is not None
+        ]
+
+    # [OOP - FACTORY METHOD]: membuat laporan langsung dari seluruh data di database.
+    @classmethod
+    def dari_database(cls) -> "LaporanRental":
+        return cls(Rental.query.all())
+
+    def jumlah_pesanan(self) -> int:
+        return len(self.__rental_sah)
+
+    def total_pendapatan(self) -> int:
+        # sum() + generator: menjumlahkan total harga semua pesanan sah.
+        return int(sum(r.total_price for r in self.__rental_sah))
+
+    def jumlah_disewa(self) -> dict[RingkasanKendaraan, int]:
+        # [KOLEKSI - DICT PENGHITUNG]: kunci = RingkasanKendaraan, nilai = jumlah disewa.
+        # Kunci berupa OBJEK bisa dipakai karena RingkasanKendaraan punya __eq__ + __hash__:
+        # dua ringkasan dengan plat sama dianggap kunci yang sama sehingga hitungannya digabung.
+        hitung: dict[RingkasanKendaraan, int] = {}
+        for r in self.__rental_sah:
+            kendaraan = RingkasanKendaraan.dari_vehicle(r.vehicle)
+            hitung[kendaraan] = hitung.get(kendaraan, 0) + 1
+        return hitung
+
+    def kendaraan_terlaris(self, n: int = 3) -> list[Pasangan[RingkasanKendaraan, int]]:
+        # [KOLEKSI - URUTAN KHUSUS DENGAN 2 KRITERIA]:
+        #   1. jumlah disewa terbanyak dulu (dibuat negatif agar besar -> kecil),
+        #   2. jika seri, nama kendaraan A-Z.
+        # Hasilnya dibungkus Pasangan[RingkasanKendaraan, int] (GENERICS).
+        urut = sorted(
+            self.jumlah_disewa().items(),
+            key=lambda kv: (-kv[1], kv[0].nama),
+        )
+        return [Pasangan(kendaraan, jumlah) for kendaraan, jumlah in urut[:n]]
+
+    def pendapatan_per_jenis(self) -> dict[str, int]:
+        # [KOLEKSI - DICT AKUMULATOR]: jenis kendaraan -> total pendapatan.
+        total: dict[str, int] = {}
+        for r in self.__rental_sah:
+            jenis = r.vehicle.vehicle_type or 'Lainnya'
+            total[jenis] = total.get(jenis, 0) + int(r.total_price)
+        # Dikembalikan urut abjad supaya tampilan selalu konsisten.
+        return dict(sorted(total.items()))
+
+    def jenis_kendaraan(self) -> list[str]:
+        # [KOLEKSI - SET]: set comprehension membuang jenis yang kembar.
+        # Urutan set TIDAK dijamin, jadi diurutkan dulu dengan sorted() sebelum dikembalikan.
+        return sorted({r.vehicle.vehicle_type or 'Lainnya' for r in self.__rental_sah})
+
+    def koleksi_kendaraan(self) -> KoleksiData[RingkasanKendaraan]:
+        # [GENERICS]: KoleksiData diberi label RingkasanKendaraan; kuncinya plat nomor.
+        # Kunci dict jumlah_disewa() sudah unik berkat __eq__/__hash__, lalu sorted() tanpa
+        # key memakai URUTAN ALAMI (__lt__): harga termurah dulu, seri -> plat nomor.
+        koleksi: KoleksiData[RingkasanKendaraan] = KoleksiData(lambda k: k.kode)
+        for kendaraan in sorted(self.jumlah_disewa()):
+            koleksi.tambah(kendaraan)
+        return koleksi
