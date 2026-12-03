@@ -187,6 +187,8 @@ def _cek_rating(nilai, label, boleh_kosong=False):
 
 # Menentukan method yang harus dimiliki oleh class penghitung harga.
 # [OOP - ABSTRAKSI]: class abstrak (ABC) dengan @abstractmethod yang mendefinisikan kontrak perhitungan harga.
+# [SOLID - INTERFACE SEGREGATION PRINCIPLE]: kontrak hanya berisi SATU method (calculate_total) yang
+# memang dibutuhkan semua penghitung harga, jadi tidak ada class yang dipaksa menulis method yang tidak dipakainya.
 class AbstractRentalPricing(ABC):
 
     @abstractmethod
@@ -197,6 +199,10 @@ class AbstractRentalPricing(ABC):
 
 # Menghitung total biaya berdasarkan aturan harga yang digunakan website.
 # [OOP - PEWARISAN & OVERRIDING]: mewarisi AbstractRentalPricing dan mengimplementasikan calculate_total().
+# [SOLID - LISKOV SUBSTITUTION PRINCIPLE]: AbstractRentalPricing berjanji "calculate_total(rental)
+# mengembalikan total biaya berupa angka". Class ini menepati janji itu (menjumlah biaya
+# kendaraan, sopir, aksesori, dan asuransi) tanpa menambah syarat baru. Maka ia bisa
+# menggantikan penghitung harga lain, misalnya ComponentRentalPricing, dan Rental.total_price 
 class StandardRentalPricing(AbstractRentalPricing):
 
     def calculate_total(self, rental):
@@ -212,6 +218,9 @@ class StandardRentalPricing(AbstractRentalPricing):
 # [OOP - INTERFACE]: kontrak satu komponen biaya (hanya satu method abstrak, tanpa logika).
 # Prinsip SOLID: Interface Segregation (kontrak kecil) dan Open/Closed
 # (biaya baru cukup dibuat sebagai class baru tanpa mengubah class lama).
+# [SOLID - INTERFACE SEGREGATION PRINCIPLE]: kontrak hanya berisi SATU method (cost) yang memang
+# dibutuhkan semua komponen biaya, jadi tidak ada class yang dipaksa menulis method yang tidak dipakainya.
+# [SOLID - LISKOV SUBSTITUTION PRINCIPLE]: setiap komponen menepati janji CostComponent (mengembalikan nominal biaya berupa angka).
 class CostComponent(ABC):
 
     @abstractmethod
@@ -244,6 +253,10 @@ class InsuranceCost(CostComponent):
 # Menghitung total dari daftar komponen biaya yang diberikan.
 # [SOLID - DEPENDENCY INVERSION]: bergantung pada CostComponent, bukan pada biaya konkret.
 # Hasilnya sama persis dengan StandardRentalPricing.
+# [SOLID - LISKOV SUBSTITUTION PRINCIPLE]: menepati janji AbstractRentalPricing (mengembalikan total
+# biaya berupa angka). Dengan empat komponen yang didaftarkan di _RENTAL_PRICING, hasilnya
+# sama persis dengan StandardRentalPricing, jadi keduanya bisa saling menggantikan dan
+# Rental.total_price tidak terpengaruh.
 class ComponentRentalPricing(AbstractRentalPricing):
 
     def __init__(self, components):
