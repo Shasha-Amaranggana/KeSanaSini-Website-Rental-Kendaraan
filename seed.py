@@ -253,7 +253,11 @@ def run_seed():
             cancellation_reason="Ada perubahan jadwal perjalanan mendadak." if status == Rental.STATUS_BATAL else None,
             driver_id=sopir.id if sopir else None,
             with_driver=True if sopir else False,
-            accessories="bantal,selimut" if idx % 2 == 0 else "",
+            # Aksesori harus cocok dengan jenis kendaraan (aturan validasi di models.py).
+            accessories=(
+                ("bantal,selimut" if veh.vehicle_type.lower() == "mobil" else "helm_tambahan,jas_hujan")
+                if idx % 2 == 0 else ""
+            ),
             insurance="lengkap" if idx % 3 == 0 else "dasar",
             destination_city="Samarinda" if idx % 2 == 0 else "Balikpapan",
             special_request="Mohon kendaraan sudah dicuci bersih dan bensin terisi penuh saat diambil." if idx % 2 == 1 else None,
