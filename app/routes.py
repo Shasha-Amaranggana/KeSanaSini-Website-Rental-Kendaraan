@@ -1337,15 +1337,15 @@ def kelola_akun():
             foto_baru = request.files.get('foto_profil')
             foto_lama = None
 
-            if ProfileFileStore.has_file(foto_baru):
-                pesan_foto = ProfileFileStore.check_image(foto_baru, 'Foto profil')
+            if FILE_STORE.has_file(foto_baru):
+                pesan_foto = FILE_STORE.check_image(foto_baru, 'Foto profil')
 
                 if pesan_foto:
                     flash(pesan_foto, 'error')
                     return redirect(url_for('main.kelola_akun'))
 
                 foto_lama = user.profile_photo
-                user.profile_photo = ProfileFileStore.save(
+                user.profile_photo = FILE_STORE.save(
                     foto_baru, 'profil', f'user_{user.id}'
                 )
 
@@ -1353,7 +1353,7 @@ def kelola_akun():
 
             # Hapus foto profil lama setelah foto baru berhasil disimpan
             if foto_lama:
-                ProfileFileStore.delete(foto_lama, 'profil')
+                FILE_STORE.delete(foto_lama, 'profil')
 
             # Perbarui nama yang disimpan dalam session            session['user_name'] = user.name
             session['user_email'] = user.email
@@ -3532,6 +3532,11 @@ class BaseUserService(ABC):
     """Logika umum: daftar -> cari -> pilih -> ubah status."""
     PER_PAGE = 8
 
+    # [SOLID - DEPENDENCY INVERSION]: service menerima objek FileStore dari luar.
+    # Tipe yang dikenal hanya interface FileStore, bukan ProfileFileStore.
+    def __init__(self, file_store=None):
+        self.files = file_store or FILE_STORE
+
     # [OOP - ABSTRACT CLASS]: 'model' wajib diisi kelas turunan
     # (mis. model = Customer). Kelas ini tidak bisa dibuat langsung.
     @property
@@ -3616,9 +3621,22 @@ class CustomerService(BaseUserService):
 
 # [OOP - ENKAPSULASI]: Semua penyimpanan foto profil & dokumen identitas akun
 # dipusatkan di satu kelas supaya dipakai bersama oleh Pelanggan dan Admin.
-# [OOP - INTERFACE]: kontrak penyimpanan file (hanya 2 kemampuan).
-# Prinsip SOLID: Interface Segregation dan Dependency Inversion.
+# [OOP - INTERFACE]: kontrak penyimpanan file.
+# Interface hanya berisi method abstrak (tanpa logika). Semua kelas yang butuh
+# menyimpan file cukup mengenal kontrak ini, bukan cara penyimpanannya.
+# SOLID: Dependency Inversion (service bergantung pada FileStore, bukan pada
+# ProfileFileStore) dan Liskov (implementasi apa pun bisa saling menggantikan).
 class FileStore(ABC):
+
+    @abstractmethod
+    def has_file(self, file_storage):
+        # True jika ada file yang diunggah.
+        raise NotImplementedError
+
+    @abstractmethod
+    def check_image(self, file_storage, label):
+        # Mengembalikan pesan error (str) atau None jika file valid.
+        raise NotImplementedError
 
     @abstractmethod
     def save(self, file_storage, sub, prefix):
@@ -3642,21 +3660,19 @@ class ProfileFileStore(FileStore):
         name = file_storage.filename or ''
         return name.rsplit('.', 1)[-1].lower() if '.' in name else ''
 
-    @classmethod
-    def has_file(cls, file_storage):
+    def has_file(self, file_storage):
         return bool(file_storage and file_storage.filename)
 
-    @classmethod
-    def check_image(cls, file_storage, label):
+    def check_image(self, file_storage, label):
         """Return pesan error (str) atau None jika file valid / tidak diisi."""
-        if not cls.has_file(file_storage):
+        if not self.has_file(file_storage):
             return None
-        if cls.ext_of(file_storage) not in cls.IMAGE_EXT:
+        if self.ext_of(file_storage) not in self.IMAGE_EXT:
             return f'{label} harus berformat JPG, JPEG, PNG, atau WEBP.'
         file_storage.stream.seek(0, os.SEEK_END)
         size = file_storage.stream.tell()
         file_storage.stream.seek(0)
-        if size > cls.MAX_SIZE:
+        if size > self.MAX_SIZE:
             return f'{label} maksimal 3 MB.'
         return None
 
@@ -3664,21 +3680,24 @@ class ProfileFileStore(FileStore):
     def _folder(sub):
         return os.path.join(current_app.root_path, 'static', 'uploads', sub)
 
-    @classmethod
-    def save(cls, file_storage, sub, prefix):
-        folder = cls._folder(sub)
+    def save(self, file_storage, sub, prefix):
+        folder = self._folder(sub)
         os.makedirs(folder, exist_ok=True)
         filename = secure_filename(
-            f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.{cls.ext_of(file_storage)}")
+            f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.{self.ext_of(file_storage)}")
         file_storage.save(os.path.join(folder, filename))
         return filename
 
-    @classmethod
-    def delete(cls, filename, sub):
+    def delete(self, filename, sub):
         if filename:
-            path = os.path.join(cls._folder(sub), filename)
+            path = os.path.join(self._folder(sub), filename)
             if os.path.exists(path):
                 os.remove(path)
+
+
+# Satu-satunya tempat yang menentukan implementasi FileStore yang dipakai aplikasi.
+# Mengganti penyimpanan (mis. ke cloud) cukup mengganti baris ini.
+FILE_STORE = ProfileFileStore()
 
 
 # [OOP - PEWARISAN & ENKAPSULASI LOGIKA BISNIS]:
@@ -3761,7 +3780,7 @@ class AdminService(BaseUserService):
                 errors.append(f'{label} maksimal 20 karakter (huruf, angka, titik, atau strip).')
 
         for field, label, _sub, _attr, _prefix in self.FILE_FIELDS:
-            message = ProfileFileStore.check_image(files.get(field), label)
+            message = self.files.check_image(files.get(field), label)
             if message:
                 errors.append(message)
         return data
@@ -3771,8 +3790,8 @@ class AdminService(BaseUserService):
         names = {}
         for field, _label, sub, attr, prefix in self.FILE_FIELDS:
             file_storage = files.get(field)
-            if ProfileFileStore.has_file(file_storage):
-                names[attr] = ProfileFileStore.save(file_storage, sub, prefix)
+            if self.files.has_file(file_storage):
+                names[attr] = self.files.save(file_storage, sub, prefix)
                 saved.append((sub, names[attr]))
         return names
 
@@ -3806,7 +3825,7 @@ class AdminService(BaseUserService):
         except IntegrityError:
             db.session.rollback()
             for sub, name in saved:
-                ProfileFileStore.delete(name, sub)
+                self.files.delete(name, sub)
             raise ValidationError(['Email sudah terdaftar.'])
         return new_admin
 
@@ -3853,9 +3872,9 @@ class AdminService(BaseUserService):
         except IntegrityError:
             db.session.rollback()
             for sub, name in saved:
-                ProfileFileStore.delete(name, sub)
+                self.files.delete(name, sub)
             raise ValidationError(['Email sudah terdaftar.'])
-        ProfileFileStore.delete(old_files.get('profile_photo'), 'profil')
+        self.files.delete(old_files.get('profile_photo'), 'profil')
         return target
 
 
@@ -3928,17 +3947,17 @@ class PelangganFotoView(MethodView):
     def post(self, user_id):
         customer = self.service.get_or_404(user_id)
         file_storage = request.files.get('foto_profil')
-        if not ProfileFileStore.has_file(file_storage):
+        if not self.service.files.has_file(file_storage):
             flash('Pilih file foto terlebih dahulu.')
         else:
-            message = ProfileFileStore.check_image(file_storage, 'Foto profil')
+            message = self.service.files.check_image(file_storage, 'Foto profil')
             if message:
                 flash(message)
             else:
                 old_photo = customer.profile_photo
-                customer.profile_photo = ProfileFileStore.save(file_storage, 'profil', 'plg')
+                customer.profile_photo = self.service.files.save(file_storage, 'profil', 'plg')
                 db.session.commit()
-                ProfileFileStore.delete(old_photo, 'profil')
+                self.service.files.delete(old_photo, 'profil')
                 flash(f'Foto profil {customer.name} berhasil diperbarui.')
         return redirect(url_for(
             'kelola_pelanggan.daftar', id=customer.id,
