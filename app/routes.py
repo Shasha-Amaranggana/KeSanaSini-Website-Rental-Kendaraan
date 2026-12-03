@@ -3534,7 +3534,11 @@ class ValidationError(Exception):
 # [OOP - ABSTRAKSI: TEMPLATE DESIGN PATTERN & BASE SERVICE]
 # Kelas abstrak layanan yang menyediakan operasi standar (search, paginate, find,
 # get_or_404, set_active). Atribut 'model' diisi secara dinamis oleh kelas turunan.
+# [SOLID - SINGLE RESPONSIBILITY PRINCIPLE]: class ini hanya mengurus SATU urusan --
+# operasi standar siklus akun (cari, daftar, ubah status). Validasi form dan penyimpanan
+# file didelegasikan ke class lain (ValidationError, FileStore), bukan ditulis di sini.
 class BaseUserService(ABC):
+    """Logika umum: daftar -> cari -> pilih -> ubah status."""
     """Logika umum: daftar -> cari -> pilih -> ubah status."""
     PER_PAGE = 8
 
@@ -3895,8 +3899,11 @@ class PelangganListView(MethodView):
     decorators = [admin_required]
     service = CustomerService()
 
-    # [ Polimorfisme - class PelangganListView & AdminListView ]
-    # Nama method sama, implementasi/perilaku berbeda sesuai kebutuhan kelas
+    # [OOP - PEWARISAN & OVERRIDING via Flask MethodView]: get() meng-override kontrak
+    # dispatch_request() milik MethodView. Flask memanggil method ini secara dinamis
+    # berdasarkan HTTP method tanpa tahu subclass konkretnya -- dynamic dispatch yang
+    # nyata, meski bukan substitusi polimorfik yang disengaja untuk kebutuhan bisnis
+    # (PelangganListView dan AdminListView masing-masing terpasang permanen ke route-nya sendiri).
     def get(self):
         keyword = request.args.get('q', '').strip()
         page = request.args.get('page', 1, type=int)
@@ -3928,8 +3935,9 @@ class PelangganStatusView(MethodView):
     decorators = [admin_required]
     service = CustomerService()
 
-    # [ Polimorfisme - class PelangganStatusView & AdminStatusView ]
-    # Nama method sama, implementasi/perilaku berbeda sesuai kebutuhan kelas
+    # [OOP - PEWARISAN & OVERRIDING via Flask MethodView]: post() meng-override kontrak
+    # dispatch_request() milik MethodView -- dynamic dispatch framework, bukan desain
+    # substitusi polimorfik yang disengaja (lihat catatan di PelangganListView).
     def post(self, user_id):
         customer = self.service.get_or_404(user_id)
         active = request.form.get('is_active') == '1'
@@ -4004,8 +4012,9 @@ class AdminListView(MethodView):
     decorators = [superadmin_required]
     service = AdminService()
 
-    # [ Polimorfisme - class PelangganListView & AdminListView ]
-    # Nama method sama, implementasi/perilaku berbeda sesuai kebutuhan kelas
+    # [OOP - PEWARISAN & OVERRIDING via Flask MethodView]: get() meng-override kontrak
+    # dispatch_request() milik MethodView -- dynamic dispatch framework, bukan desain
+    # substitusi polimorfik yang disengaja (lihat catatan di PelangganListView).
     def get(self):
         keyword = request.args.get('q', '').strip()
         page = request.args.get('page', 1, type=int)
@@ -4041,8 +4050,9 @@ class AdminStatusView(MethodView):
     decorators = [superadmin_required]
     service = AdminService()
 
-    # [ Polimorfisme - class PelangganStatusView & AdminStatusView ]
-    # Nama method sama, implementasi/perilaku berbeda sesuai kebutuhan kelas
+    # [OOP - PEWARISAN & OVERRIDING via Flask MethodView]: post() meng-override kontrak
+    # dispatch_request() milik MethodView -- dynamic dispatch framework, bukan desain
+    # substitusi polimorfik yang disengaja (lihat catatan di PelangganListView).
     def post(self, user_id):
         target = self.service.get_or_404(user_id)
         active = request.form.get('is_active') == '1'
