@@ -3096,6 +3096,8 @@ class RingkasanKendaraan:
 #   laporan.kendaraan_terlaris(3)      -> list[Pasangan[RingkasanKendaraan, int]]
 #   laporan.pendapatan_per_jenis()     -> dict[str, int]
 #   laporan.jenis_kendaraan()          -> list[str]  (dari set, lalu diurutkan)
+#
+# Dipakai di: routes.py admin_dashboard() -> tabel "Kendaraan Terlaris" di admin/dashboard.html.
 class LaporanRental:
     """Laporan penyewaan dari sekumpulan objek Rental."""
 
