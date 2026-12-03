@@ -1993,7 +1993,7 @@ class RentalCancellation(db.Model):
                 )
             self.refund_amount = nominal
         self.refunded_at = waktu
-        self.status = self.STATUS_DANA_DIKEMBALIKANN
+        self.status = self.STATUS_DANA_DIKEMBALIKAN
 
     # [OOP - ENKAPSULASI LOGIKA PEMBENTUKAN TIMELINE]
     # Menyusun tahapan timeline pembatalan berdasarkan pihak pengaju,
@@ -2645,6 +2645,9 @@ class Notification(db.Model):
 # ═════════════════════════════════════════════════════════════
 
 # Fitur profil ini digunakan bersama oleh Customer dan Admin.
+# [SOLID - SINGLE RESPONSIBILITY PRINCIPLE]: class ini hanya mengurus urusan tampilan
+# profil (foto avatar dan dokumen KTP/SIM), terlepas dari urusan autentikasi atau data
+# inti akun yang tetap menjadi tanggung jawab User.
 class ProfileMixin:
 
     # Mengambil lokasi foto profil jika tersedia.
@@ -2795,6 +2798,10 @@ from sqlalchemy import event as _sa_event
 from sqlalchemy.orm import Session as _SaSession
 
 
+# [SOLID - SINGLE RESPONSIBILITY PRINCIPLE]: class ini hanya mengurus SATU urusan --
+# menghitung dan menyimpan total transaksi pelanggan. Tidak mencampur urusan lain
+# (misalnya validasi pesanan atau pembuatan notifikasi), sehingga hanya ada SATU alasan
+# bagi class ini untuk berubah: jika aturan "apa yang dihitung sebagai transaksi sah" berubah.
 class TransactionTotalService:
     """Menghitung dan menyimpan total transaksi pelanggan."""
 
