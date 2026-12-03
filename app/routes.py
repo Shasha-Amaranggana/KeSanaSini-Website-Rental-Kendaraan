@@ -46,6 +46,12 @@ import ssl
 from email.message import EmailMessage
 # Mengamankan teks HTML dari karakter yang berpotensi berbahaya.
 from html import escape
+# Context manager untuk membungkus transaksi database (dipakai oleh simpan_perubahan).
+from contextlib import contextmanager
+# Exception bawaan SQLAlchemy yang akan diterjemahkan menjadi pesan yang jelas.
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+# Dipakai agar error HTTP bawaan Flask (404, 405, dll.) tidak ikut ditangkap penjaring global.
+from werkzeug.exceptions import HTTPException
 
 
 
@@ -54,6 +60,164 @@ from html import escape
 # ═════════════════════════════════════════════════════════════
 # Blueprint digunakan untuk mengelompokkan route utama website.
 bp = Blueprint('main', __name__)
+
+
+
+# ═════════════════════════════════════════════════════════════
+#   EXCEPTION HANDLING: IMPOR EXCEPTION KHUSUS APLIKASI
+# ═════════════════════════════════════════════════════════════
+# Hierarki exception (AppError dan turunannya) kini didefinisikan di models.py agar
+# model juga bisa melakukan `raise` sendiri. Di sini cukup diimpor.
+# Prinsip: kode yang MENDETEKSI masalah hanya `raise`; kode yang BISA berbuat sesuatu
+# (rollback, hapus file sisa, tampilkan pesan) baru `except`. Route biasa tidak perlu
+# try-except. Semua AppError ditangkap handler terpusat di bawah.
+from app.models import (
+    AppError,
+    InputValidationError, InvalidRatingError,
+    InvalidStatusTransitionError, CancellationNotAllowedError,
+    RefundNotEligibleError, ReviewNotAllowedError, DriverUnavailableError,
+    DataConflictError, DatabaseOperationError, FileStorageError,
+)
+
+
+
+# ═════════════════════════════════════════════════════════════
+#   EXCEPTION HANDLING: HANDLER TERPUSAT
+# ═════════════════════════════════════════════════════════════
+# Menentukan apakah klien meminta JSON (route /api/... atau header Accept: JSON).
+def _minta_json():
+    return (request.path.startswith('/api/')
+            or request.accept_mimetypes.best == 'application/json')
+
+
+# Mengubah AppError menjadi respons: JSON untuk API, flash + redirect untuk halaman web.
+def _respons_error(err):
+    if _minta_json():
+        return jsonify(err.to_dict()), err.http_status
+    flash(err.message, 'error')
+    return redirect(err.redirect_to or request.referrer or url_for('main.index'))
+
+
+# app_errorhandler membuat handler berlaku untuk SELURUH aplikasi, bukan hanya blueprint ini.
+@bp.app_errorhandler(AppError)
+def tangani_app_error(err):
+    if err.http_status >= 500:
+        # Error sistem: catat lengkap beserta penyebab aslinya (raise ... from e).
+        current_app.logger.error('%s: %s', err.code, err.message, exc_info=True)
+    else:
+        # Error pengguna/aturan bisnis: cukup peringatan, bukan bug.
+        current_app.logger.warning('%s: %s | %s', err.code, err.message, err.details)
+    return _respons_error(err)
+
+
+# Jaring pengaman terakhir untuk bug yang tidak diperkirakan.
+# Pengguna hanya melihat pesan generik; detail teknis masuk ke log.
+@bp.app_errorhandler(Exception)
+def tangani_error_tak_terduga(err):
+    # 404, 405, dan error HTTP lain milik Flask dibiarkan berjalan seperti biasa.
+    if isinstance(err, HTTPException):
+        return err
+    # Saat development/testing, tampilkan error aslinya agar bug tidak tersembunyi.
+    if current_app.debug or current_app.testing:
+        raise err
+    db.session.rollback()
+    current_app.logger.exception('Error tak terduga di %s %s',
+                                 request.method, request.path)
+    return _respons_error(AppError())
+
+
+
+# ═════════════════════════════════════════════════════════════
+#   EXCEPTION HANDLING: TRANSAKSI DATABASE & FUNGSI BANTUAN
+# ═════════════════════════════════════════════════════════════
+# Pengganti `db.session.commit()` langsung. Ini SATU-SATUNYA tempat yang menangkap
+# error database: commit jika berhasil, rollback jika gagal, lalu menerjemahkan
+# error teknis menjadi exception aplikasi yang pesannya jelas.
+# Contoh:
+#     with simpan_perubahan('Pesan jika gagal', redirect_to=halaman):
+#         db.session.add(objek)
+@contextmanager
+def simpan_perubahan(pesan_gagal=None, redirect_to=None):
+    try:
+        yield
+        db.session.commit()
+    except AppError as e:
+        # Aturan bisnis dilanggar di tengah proses: batalkan perubahan yang
+        # sudah terlanjur dibuat di memori (mis. status rental), lalu teruskan.
+        db.session.rollback()
+        if redirect_to and not e.redirect_to:
+            e.redirect_to = redirect_to
+        raise
+    except IntegrityError as e:
+        db.session.rollback()
+        current_app.logger.warning('IntegrityError: %s', e.orig)
+        raise DataConflictError(redirect_to=redirect_to) from e
+    except SQLAlchemyError as e:
+        db.session.rollback()
+        raise DatabaseOperationError(pesan_gagal, redirect_to=redirect_to) from e
+    except Exception:
+        # Bug lain: pastikan session bersih, biarkan penjaring global yang menangani.
+        db.session.rollback()
+        raise
+
+
+# Mengubah status oleh admin (selain pembatalan) beserta notifikasinya.
+# Sebelumnya logika ini ditulis dua kali (admin_update_rental_status dan
+# admin_penyewaan_edit) dan mengabaikan hasil None dari change_status() secara diam-diam.
+def _ubah_status_admin(rental, status_baru):
+    status_lama = rental.change_status(status_baru)
+    if status_lama is None:
+        # change_status() mengembalikan None jika status tidak dikenal/sama.
+        raise InvalidStatusTransitionError(
+            f'Status pesanan tidak dapat diubah ke "{status_baru}".'
+        )
+    db.session.add(Notification.status_changed(rental, status_lama))
+    # Notifikasi denda tetap dipertahankan.
+    if (
+        rental.fine_amount > 0
+        and status_baru in [Rental.STATUS_PENGEMBALIAN, Rental.STATUS_SELESAI]
+    ):
+        db.session.add(Notification.fine_issued(rental))
+    return status_lama
+
+
+# Membaca dan memvalidasi rating 1-5 dari form. Raise jika bukan angka 1-5.
+def _baca_rating(nilai, label, redirect_to):
+    try:
+        rating = int(nilai)
+    except (TypeError, ValueError):
+        rating = 0
+    if rating not in (1, 2, 3, 4, 5):
+        raise InvalidRatingError(
+            f'Pilih rating {label} antara 1 sampai 5 bintang.',
+            redirect_to=redirect_to
+        )
+    return rating
+
+
+# Memvalidasi pilihan sopir dari form admin. Mengembalikan id sopir (int) atau None
+# jika admin memilih "tanpa sopir". Sebelumnya int(driver_id) langsung dipanggil,
+# sehingga nilai form yang rusak membuat server error 500.
+def _validasi_sopir(driver_id, rental, redirect_to):
+    if driver_id == 'none':
+        return None
+    try:
+        id_sopir = int(driver_id)
+    except (TypeError, ValueError):
+        raise InputValidationError(
+            'Sopir yang dipilih tidak valid.', redirect_to=redirect_to
+        )
+    sopir = Driver.query.get(id_sopir)
+    if sopir is None:
+        raise DriverUnavailableError(
+            'Sopir yang dipilih tidak ditemukan.', redirect_to=redirect_to
+        )
+    # Sopir yang sedang bertugas hanya boleh dipilih jika memang sopir pesanan ini.
+    if not sopir.is_available and sopir.id != rental.driver_id:
+        raise DriverUnavailableError(
+            'Sopir yang dipilih sedang tidak tersedia.', redirect_to=redirect_to
+        )
+    return sopir.id
 
 
 
@@ -545,9 +709,11 @@ def _batalkan_oleh_admin(rental, reason):
     )
     sudah_dibayar = _rental_sudah_dibayar(rental, rental.status)
 
+    # Raise (bukan return False) agar kegagalan tidak lolos diam-diam.
+    # Sebelumnya pemanggil mengabaikan nilai False sehingga pesan "berhasil" tetap muncul.
     old_status = rental.change_status(Rental.STATUS_BATAL)
-    if not old_status:
-        return False
+    if old_status is None:
+        raise InvalidStatusTransitionError('Pesanan tidak dapat dibatalkan pada status ini.')
 
     waktu_batal = (
         rental.status_history[-1].changed_at
@@ -584,11 +750,18 @@ def _save_document(file_storage, booking_code, kind):
     if ext not in ALLOWED_DOC_EXT:
         return None
 
-    folder = os.path.join(current_app.root_path, 'static', 'uploads', 'dokumen')
-    os.makedirs(folder, exist_ok=True)
+    # Operasi file bisa gagal karena disk penuh, izin folder, dll. (OSError).
+    # Diterjemahkan menjadi FileStorageError; penyebab asli tetap tercatat lewat `from e`.
+    try:
+        folder = os.path.join(current_app.root_path, 'static', 'uploads', 'dokumen')
+        os.makedirs(folder, exist_ok=True)
 
-    filename = secure_filename(f"{booking_code}_{kind}.{ext}")
-    file_storage.save(os.path.join(folder, filename))
+        filename = secure_filename(f"{booking_code}_{kind}.{ext}")
+        file_storage.save(os.path.join(folder, filename))
+    except OSError as e:
+        raise FileStorageError(
+            f'Dokumen {kind.upper()} gagal disimpan. Silakan coba lagi.'
+        ) from e
     return filename
 
 
@@ -611,12 +784,32 @@ def _copy_account_document(account_file, booking_code, kind):
     src = os.path.join(current_app.root_path, ACCOUNT_DOC_FOLDER, account_file)
     ext = account_file.rsplit('.', 1)[-1].lower()
 
-    folder = os.path.join(current_app.root_path, 'static', 'uploads', 'dokumen')
-    os.makedirs(folder, exist_ok=True)
+    # Sama seperti _save_document: kegagalan operasi file dijadikan FileStorageError.
+    try:
+        folder = os.path.join(current_app.root_path, 'static', 'uploads', 'dokumen')
+        os.makedirs(folder, exist_ok=True)
 
-    filename = secure_filename(f"{booking_code}_{kind}.{ext}")
-    shutil.copyfile(src, os.path.join(folder, filename))
+        filename = secure_filename(f"{booking_code}_{kind}.{ext}")
+        shutil.copyfile(src, os.path.join(folder, filename))
+    except OSError as e:
+        raise FileStorageError(
+            f'Dokumen {kind.upper()} gagal disalin. Silakan coba lagi.'
+        ) from e
     return filename
+
+
+# Menghapus berkas dokumen yang terlanjur tersimpan ketika pesanan gagal dibuat.
+# try-except di sini sengaja: pembersihan bersifat "best effort" dan tidak boleh
+# menutupi error utama yang sedang diteruskan.
+def _hapus_dokumen_pesanan(daftar_file):
+    folder = os.path.join(current_app.root_path, 'static', 'uploads', 'dokumen')
+    for nama in daftar_file:
+        if not nama:
+            continue
+        try:
+            os.remove(os.path.join(folder, nama))
+        except OSError:
+            current_app.logger.warning('Gagal menghapus berkas sisa: %s', nama)
 
 
 
@@ -788,18 +981,38 @@ def pesanan():
         special_request=(f.get('special_request') or '').strip() or None,
     )
 
-    rental.ktp_file = (
-        _save_document(request.files.get('ktp'), booking_code, 'ktp')
-        or _copy_account_document(user.ktp_file, booking_code, 'ktp')
-    )
-    if not with_driver:
-        rental.sim_file = (
-            _save_document(request.files.get('sim'), booking_code, 'sim')
-            or _copy_account_document(user.sim_file, booking_code, 'sim')
-        )
+    # Urutan sengaja dibuat begini:
+    #   1. flush() lebih dulu untuk "mengklaim" booking_code (kolom unique). Jika dua
+    #      pelanggan memesan bersamaan dan kodenya kembar, error muncul di sini,
+    #      SEBELUM ada berkas yang ditulis (nama berkas diturunkan dari booking_code,
+    #      sehingga berkas pesanan lain bisa tertimpa jika urutannya dibalik).
+    #   2. Simpan dokumen, lalu commit.
+    #   3. Jika langkah 2 gagal, rollback dilakukan simpan_perubahan() dan berkas
+    #      yang sudah tersimpan dihapus di blok except di bawah.
+    berkas_tersimpan = []
+    try:
+        with simpan_perubahan(
+            'Pesanan gagal disimpan. Silakan coba lagi.',
+            redirect_to=url_for('main.index')
+        ):
+            db.session.add(rental)
+            db.session.flush()
 
-    db.session.add(rental)
-    db.session.commit()
+            rental.ktp_file = (
+                _save_document(request.files.get('ktp'), booking_code, 'ktp')
+                or _copy_account_document(user.ktp_file, booking_code, 'ktp')
+            )
+            berkas_tersimpan.append(rental.ktp_file)
+
+            if not with_driver:
+                rental.sim_file = (
+                    _save_document(request.files.get('sim'), booking_code, 'sim')
+                    or _copy_account_document(user.sim_file, booking_code, 'sim')
+                )
+                berkas_tersimpan.append(rental.sim_file)
+    except AppError:
+        _hapus_dokumen_pesanan(berkas_tersimpan)
+        raise
 
     return redirect(url_for('main.pembayaran', rental_id=rental.id))
 
@@ -1226,31 +1439,24 @@ def batalkan_pesanan_user(rental_id):
         user_id=user.id
     ).first_or_404()
 
-    status_boleh_batal = [
-        Rental.STATUS_MENUNGGU_BAYAR,
-        Rental.STATUS_MENUNGGU_KONFIRMASI,
-        Rental.STATUS_PENGAMBILAN
-    ]
+    # Semua pesan error mengarah kembali ke halaman detail pesanan ini.
+    halaman_detail = url_for('main.detail_pesanan', rental_id=rental.id)
 
-    if rental.status not in status_boleh_batal:
-        flash(
+    # Pemeriksaan dilakukan sebelum ada perubahan apa pun, jadi cukup `raise`.
+    # can_cancel() di model sama persis dengan daftar status yang dulu ditulis manual di sini.
+    if not rental.can_cancel():
+        raise CancellationNotAllowedError(
             'Pesanan tidak dapat dibatalkan karena '
             'sudah memasuki tahap penggunaan atau sudah berakhir.',
-            'error'
-        )
-        return redirect(
-            url_for('main.detail_pesanan', rental_id=rental.id)
+            redirect_to=halaman_detail
         )
 
     # Pastikan pengajuan sebelumnya tidak masih menunggu admin.
     if _permohonan_pembatalan_pending(rental.id):
-        flash(
+        raise CancellationNotAllowedError(
             'Permohonan pembatalan pesanan ini sedang menunggu '
             'persetujuan admin.',
-            'error'
-        )
-        return redirect(
-            url_for('main.detail_pesanan', rental_id=rental.id)
+            redirect_to=halaman_detail
         )
 
     # Alasan harus cocok dengan salah satu pilihan dropdown.
@@ -1259,32 +1465,30 @@ def batalkan_pesanan_user(rental_id):
     ).strip()
 
     if reason not in ALASAN_PEMBATALAN_USER:
-        flash(
+        raise InputValidationError(
             'Silakan pilih alasan pembatalan yang tersedia.',
-            'error'
-        )
-        return redirect(
-            url_for('main.detail_pesanan', rental_id=rental.id)
+            redirect_to=halaman_detail
         )
 
     # Tentukan apakah pengajuan membutuhkan proses refund.
     perlu_refund = _rental_sudah_dibayar(rental)
 
-    pembatalan = RentalCancellation(
-        rental_id=rental.id,
-        reason=reason,
-        initiated_by='customer',
-        status=RentalCancellation.STATUS_DIAJUKAN,
-        requested_at=datetime.now(),
-        refund_amount=(
-            rental.total_price if perlu_refund else None
-        )
-    )
-
     # Pesanan belum langsung menjadi Batal.
     # Status baru berubah setelah admin menyetujui.
-    db.session.add(pembatalan)
-    db.session.commit()
+    with simpan_perubahan(
+        'Permohonan pembatalan gagal disimpan. Silakan coba lagi.',
+        redirect_to=halaman_detail
+    ):
+        db.session.add(RentalCancellation(
+            rental_id=rental.id,
+            reason=reason,
+            initiated_by='customer',
+            status=RentalCancellation.STATUS_DIAJUKAN,
+            requested_at=datetime.now(),
+            refund_amount=(
+                rental.total_price if perlu_refund else None
+            )
+        ))
 
     flash(
         'Permohonan pembatalan berhasil diajukan. '
@@ -1292,9 +1496,7 @@ def batalkan_pesanan_user(rental_id):
         'success'
     )
 
-    return redirect(
-        url_for('main.detail_pesanan', rental_id=rental.id)
-    )
+    return redirect(halaman_detail)
 
 
 
@@ -1317,83 +1519,64 @@ def kirim_review_pesanan(rental_id):
         user_id=user.id
     ).first_or_404()
 
+    halaman_detail = url_for('main.detail_pesanan', rental_id=rental.id)
+
     # Review hanya dapat diberikan setelah pesanan selesai.
     if rental.status != Rental.STATUS_SELESAI:
-        flash(
+        raise ReviewNotAllowedError(
             'Review hanya dapat diberikan setelah pesanan selesai.',
-            'error'
-        )
-        return redirect(
-            url_for('main.detail_pesanan', rental_id=rental.id)
+            redirect_to=halaman_detail
         )
 
     # Ambil review sebelumnya untuk menentukan apakah membuat
     # review baru atau memperbarui review yang sudah ada.
+    # (Review ganda BUKAN error di aplikasi ini: pengguna boleh memperbarui review.)
     existing_review = Review.query.filter_by(
         rental_id=rental.id,
         user_id=user.id
     ).first()
 
-    # Validasi rating kendaraan.
-    try:
-        rating = int(request.form.get('rating', '0'))
-    except (TypeError, ValueError):
-        rating = 0
-
-    if rating not in (1, 2, 3, 4, 5):
-        flash('Pilih rating kendaraan antara 1 sampai 5 bintang.', 'error')
-        return redirect(
-            url_for('main.detail_pesanan', rental_id=rental.id)
-        )
+    # Validasi rating kendaraan (raise InvalidRatingError jika bukan 1-5).
+    rating = _baca_rating(request.form.get('rating', '0'), 'kendaraan', halaman_detail)
 
     # Rating sopir hanya diperlukan jika pesanan menggunakan sopir.
     rating_driver = None
 
     if rental.driver_id is not None:
-        try:
-            rating_driver = int(
-                request.form.get('rating_driver', '0')
-            )
-        except (TypeError, ValueError):
-            rating_driver = 0
-
-        if rating_driver not in (1, 2, 3, 4, 5):
-            flash('Pilih rating sopir antara 1 sampai 5 bintang.', 'error')
-            return redirect(
-                url_for('main.detail_pesanan', rental_id=rental.id)
-            )
+        rating_driver = _baca_rating(
+            request.form.get('rating_driver', '0'), 'sopir', halaman_detail
+        )
 
     # Komentar hanya untuk kendaraan.
     comment = (request.form.get('comment') or '').strip()
 
-    if existing_review:
-        # Perbarui review yang sudah ada.
-        existing_review.rating = rating
-        existing_review.rating_driver = rating_driver
-        existing_review.comment = comment or None
+    # Semua validasi sudah lolos, baru data diubah dan disimpan.
+    with simpan_perubahan(
+        'Review gagal disimpan. Silakan coba lagi.',
+        redirect_to=halaman_detail
+    ):
+        if existing_review:
+            # Perbarui review yang sudah ada.
+            existing_review.rating = rating
+            existing_review.rating_driver = rating_driver
+            existing_review.comment = comment or None
 
-        pesan_review = 'Review berhasil diperbarui.'
-    else:
-        # Buat review baru jika belum pernah mengisi.
-        review = Review(
-            user_id=user.id,
-            vehicle_id=rental.vehicle_id,
-            rental_id=rental.id,
-            rating=rating,
-            rating_driver=rating_driver,
-            comment=comment or None
-        )
-
-        db.session.add(review)
-        pesan_review = 'Terima kasih, review berhasil dikirim.'
-
-    db.session.commit()
+            pesan_review = 'Review berhasil diperbarui.'
+        else:
+            # Buat review baru jika belum pernah mengisi.
+            db.session.add(Review(
+                user_id=user.id,
+                vehicle_id=rental.vehicle_id,
+                rental_id=rental.id,
+                rating=rating,
+                rating_driver=rating_driver,
+                comment=comment or None
+            ))
+            pesan_review = 'Terima kasih, review berhasil dikirim.'
 
     flash(pesan_review, 'success')
 
-    return redirect(
-        url_for('main.detail_pesanan', rental_id=rental.id)
-    )
+    return redirect(halaman_detail)
 
 
 # ═════════════════════════════════════════════════════════════
@@ -2542,68 +2725,63 @@ def admin_proses_pembatalan(rental_id, cancellation_id):
     action = request.form.get('action')
     sekarang = datetime.now()
 
+    # Semua pesan error mengarah kembali ke halaman edit penyewaan ini.
+    halaman_edit = url_for('main.admin_penyewaan_edit', id=rental.id)
+
     # =====================================================
     # 1. ADMIN MENYETUJUI PERMOHONAN PELANGGAN
     # =====================================================
     if action == 'approve':
+        # Guard dijalankan sebelum ada perubahan, jadi cukup `raise`.
         if (
             pembatalan.initiated_by != 'customer'
             or pembatalan.status != RentalCancellation.STATUS_DIAJUKAN
         ):
-            flash(
+            raise CancellationNotAllowedError(
                 'Permohonan ini tidak lagi menunggu persetujuan.',
-                'error'
-            )
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
+                redirect_to=halaman_edit
             )
 
-        status_boleh_batal = [
-            Rental.STATUS_MENUNGGU_BAYAR,
-            Rental.STATUS_MENUNGGU_KONFIRMASI,
-            Rental.STATUS_PENGAMBILAN
-        ]
-
-        if rental.status not in status_boleh_batal:
-            flash(
+        # Status pesanan bisa saja sudah maju sejak pelanggan mengajukan.
+        if not rental.can_cancel():
+            raise CancellationNotAllowedError(
                 'Pesanan sudah memasuki tahap yang tidak '
                 'dapat dibatalkan melalui alur ini.',
-                'error'
-            )
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
+                redirect_to=halaman_edit
             )
 
         perlu_refund = _rental_sudah_dibayar(rental)
 
-        # Simpan alasan pada kolom lama agar tetap kompatibel
-        # dengan template dan proses admin yang sudah ada.
-        rental.cancellation_reason = pembatalan.reason
+        # Beberapa objek diubah sekaligus. Jika salah satu gagal, simpan_perubahan()
+        # membatalkan semuanya sehingga tidak ada status "setengah berubah".
+        with simpan_perubahan(
+            'Pembatalan gagal disimpan. Silakan coba lagi.',
+            redirect_to=halaman_edit
+        ):
+            # Simpan alasan pada kolom lama agar tetap kompatibel
+            # dengan template dan proses admin yang sudah ada.
+            rental.cancellation_reason = pembatalan.reason
 
-        old_status = rental.change_status(Rental.STATUS_BATAL)
+            old_status = rental.change_status(Rental.STATUS_BATAL)
 
-        if not old_status:
-            flash('Status pesanan tidak berubah.', 'error')
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
+            if old_status is None:
+                raise InvalidStatusTransitionError('Status pesanan tidak berubah.')
+
+            # [OOP - ENKAPSULASI & STATE TRANSITION]
+            # Memanggil method behavior approve() pada objek RentalCancellation
+            # serta Factory Method Notification.status_changed().
+            pembatalan.approve(
+                refund_amount=rental.total_price if perlu_refund else None,
+                timestamp=sekarang
             )
 
-        # [OOP - ENKAPSULASI & STATE TRANSITION]
-        # Memanggil method behavior approve() pada objek RentalCancellation
-        # serta Factory Method Notification.status_changed().
-        pembatalan.approve(
-            refund_amount=rental.total_price if perlu_refund else None,
-            timestamp=sekarang
-        )
-
-        db.session.add(
-            Notification.status_changed(
-                rental,
-                old_status,
-                cancelled_by='user'
+            db.session.add(
+                Notification.status_changed(
+                    rental,
+                    old_status,
+                    cancelled_by='user'
+                )
             )
-        )
-        db.session.commit()
 
         flash(
             'Pembatalan disetujui. '
@@ -2623,27 +2801,26 @@ def admin_proses_pembatalan(rental_id, cancellation_id):
             pembatalan.initiated_by != 'customer'
             or pembatalan.status != RentalCancellation.STATUS_DIAJUKAN
         ):
-            flash(
+            raise CancellationNotAllowedError(
                 'Permohonan ini tidak lagi dapat ditolak.',
-                'error'
+                redirect_to=halaman_edit
             )
-            return redirect(
-                url_for('main.admin_penyewaan_edit', id=rental.id)
-            )
-
-        # [OOP - ENKAPSULASI & FACTORY METHOD]
-        # Memanggil method behavior reject() pada objek RentalCancellation
-        # dan mengirim notifikasi penolakan ke pelanggan.
-        pembatalan.reject(
-            admin_note=request.form.get('admin_note', ''),
-            timestamp=sekarang
-        )
-        db.session.add(
-            Notification.cancellation_rejected(rental, pembatalan)
-        )
 
         # Status pesanan tidak diubah ketika permohonan ditolak.
-        db.session.commit()
+        with simpan_perubahan(
+            'Penolakan gagal disimpan. Silakan coba lagi.',
+            redirect_to=halaman_edit
+        ):
+            # [OOP - ENKAPSULASI & FACTORY METHOD]
+            # Memanggil method behavior reject() pada objek RentalCancellation
+            # dan mengirim notifikasi penolakan ke pelanggan.
+            pembatalan.reject(
+                admin_note=request.form.get('admin_note', ''),
+                timestamp=sekarang
+            )
+            db.session.add(
+                Notification.cancellation_rejected(rental, pembatalan)
+            )
 
         flash(
             'Permohonan pembatalan ditolak. '
@@ -2660,32 +2837,39 @@ def admin_proses_pembatalan(rental_id, cancellation_id):
             RentalCancellation.STATUS_MENUNGGU_REFUND
         ]
 
+        # Ini juga mencegah refund dicatat dua kali: setelah mark_refunded(),
+        # status berubah menjadi "dana dikembalikan" sehingga tidak lolos guard ini.
         if (
             pembatalan.status not in status_refund_boleh
             or pembatalan.refund_amount is None
             or rental.status != Rental.STATUS_BATAL
         ):
-            flash('Pembatalan ini belum memenuhi syarat refund.', 'error')
-            return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
+            raise RefundNotEligibleError(
+                'Pembatalan ini belum memenuhi syarat refund.',
+                redirect_to=halaman_edit
+            )
 
-        # [OOP - ENKAPSULASI]
-        # Memanggil method behavior mark_refunded().
-        # Refund selalu penuh: nominal sudah tercatat saat pembatalan disetujui.
-        pembatalan.mark_refunded(
-            nominal=pembatalan.refund_amount,
-            timestamp=sekarang
-        )
-        db.session.add(Notification.refund_completed(rental, pembatalan))
-        db.session.commit()
+        with simpan_perubahan(
+            'Pencatatan refund gagal disimpan. Silakan coba lagi.',
+            redirect_to=halaman_edit
+        ):
+            # [OOP - ENKAPSULASI]
+            # Memanggil method behavior mark_refunded().
+            # Refund selalu penuh: nominal sudah tercatat saat pembatalan disetujui.
+            pembatalan.mark_refunded(
+                nominal=pembatalan.refund_amount,
+                timestamp=sekarang
+            )
+            db.session.add(Notification.refund_completed(rental, pembatalan))
 
         flash('Pengembalian dana berhasil dicatat.', 'success')
 
     else:
-        flash('Aksi pembatalan tidak valid.', 'error')
+        raise InputValidationError(
+            'Aksi pembatalan tidak valid.', redirect_to=halaman_edit
+        )
 
-    return redirect(
-        url_for('main.admin_penyewaan_edit', id=rental.id)
-    )
+    return redirect(halaman_edit)
 
 
 @bp.route('/admin/penyewaan/<int:rental_id>/status', methods=['POST'])
@@ -2694,46 +2878,45 @@ def admin_update_rental_status(rental_id):
     rental = Rental.query.get_or_404(rental_id)
     new_status = request.form.get('status')
     balik = request.referrer or url_for('main.admin_dashboard')
+    halaman_edit = url_for('main.admin_penyewaan_edit', id=rental.id)
 
+    # ---- Validasi (hanya `raise`, belum ada data yang diubah) ----
     if new_status not in Rental.ALL_STATUS:
-        flash('Status tidak valid.', 'error')
-        return redirect(balik)
+        raise InputValidationError('Status tidak valid.', redirect_to=balik)
 
     if new_status == rental.status:
-        flash('Status pesanan tidak mengalami perubahan.')
-        return redirect(balik)
+        raise InvalidStatusTransitionError(
+            'Status pesanan tidak mengalami perubahan.', redirect_to=balik
+        )
 
     # Jangan membatalkan langsung pesanan yang memiliki pengajuan
     # pelanggan. Gunakan tombol Setujui/Tolak Permohonan.
     if new_status == Rental.STATUS_BATAL and _permohonan_pembatalan_pending(rental.id):
-        flash(
+        raise CancellationNotAllowedError(
             'Ada permohonan pembatalan dari pelanggan. '
-            'Silakan proses permohonan tersebut terlebih dahulu.', 'error'
+            'Silakan proses permohonan tersebut terlebih dahulu.',
+            redirect_to=halaman_edit
         )
-        return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
 
     if not rental.can_admin_change_to(new_status):
-        flash(
+        raise InvalidStatusTransitionError(
             f'Status tidak bisa diubah dari "{rental.status}" '
-            f'ke "{new_status}".', 'error'
+            f'ke "{new_status}".',
+            redirect_to=balik,
+            details={'allowed': rental.allowed_admin_statuses()}
         )
-        return redirect(balik)
 
-    # Validasi pembatalan langsung oleh admin.
-    if new_status == Rental.STATUS_BATAL:
-        _batalkan_oleh_admin(rental, request.form.get('cancellation_reason'))
-    else:
-        old_status = rental.change_status(new_status)
-        if old_status:
-            db.session.add(Notification.status_changed(rental, old_status))
-            # Notifikasi denda tetap dipertahankan.
-            if (
-                rental.fine_amount > 0
-                and new_status in [Rental.STATUS_PENGEMBALIAN, Rental.STATUS_SELESAI]
-            ):
-                db.session.add(Notification.fine_issued(rental))
+    # ---- Eksekusi: perubahan + notifikasi disimpan dalam satu transaksi ----
+    with simpan_perubahan(
+        'Status pesanan gagal diperbarui. Silakan coba lagi.',
+        redirect_to=balik
+    ):
+        if new_status == Rental.STATUS_BATAL:
+            # Pembatalan langsung oleh admin (raise sendiri jika gagal).
+            _batalkan_oleh_admin(rental, request.form.get('cancellation_reason'))
+        else:
+            _ubah_status_admin(rental, new_status)
 
-    db.session.commit()
     flash(f'Status {rental.booking_code} diubah menjadi "{new_status}".')
     return redirect(balik)
 
@@ -3143,6 +3326,7 @@ def admin_penyewaan_edit(id):
         drivers.append(rental.driver)
 
     if request.method == 'POST':
+        halaman_edit = url_for('main.admin_penyewaan_edit', id=rental.id)
         reason = request.form.get('cancellation_reason', '').strip()[:500]
         ingin_batal = (
             'btn_tolak' in request.form
@@ -3150,19 +3334,24 @@ def admin_penyewaan_edit(id):
         )
 
         if ingin_batal and _permohonan_pembatalan_pending(rental.id):
-            flash(
+            raise CancellationNotAllowedError(
                 'Pesanan memiliki pengajuan pembatalan pelanggan. '
-                'Gunakan tombol proses permohonan pembatalan.', 'error'
+                'Gunakan tombol proses permohonan pembatalan.',
+                redirect_to=halaman_edit
             )
-            return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
 
         # Tombol Tolak
         if 'btn_tolak' in request.form:
             if not rental.can_cancel():
-                flash('Pesanan di tahap ini tidak bisa dibatalkan.', 'error')
-                return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
-            _batalkan_oleh_admin(rental, reason)
-            db.session.commit()
+                raise CancellationNotAllowedError(
+                    'Pesanan di tahap ini tidak bisa dibatalkan.',
+                    redirect_to=halaman_edit
+                )
+            with simpan_perubahan(
+                'Pembatalan gagal disimpan. Silakan coba lagi.',
+                redirect_to=halaman_edit
+            ):
+                _batalkan_oleh_admin(rental, reason)
             flash('Penyewaan berhasil ditolak/dibatalkan.')
             return redirect(url_for('main.admin_penyewaan'))
 
@@ -3171,34 +3360,38 @@ def admin_penyewaan_edit(id):
         new_status = request.form.get('status') or rental.status
         driver_id = request.form.get('driver_id')
 
-        if new_status != rental.status:
-            if not rental.can_admin_change_to(new_status):
-                flash(
-                    f'Status tidak bisa diubah dari "{rental.status}" '
-                    f'ke "{new_status}".', 'error'
-                )
-                return redirect(url_for('main.admin_penyewaan_edit', id=rental.id))
+        # Validasi SEMUA input dulu sebelum mengubah apa pun, supaya form tidak
+        # tersimpan setengah (mis. status berubah tetapi sopir gagal disimpan).
+        if new_status != rental.status and not rental.can_admin_change_to(new_status):
+            raise InvalidStatusTransitionError(
+                f'Status tidak bisa diubah dari "{rental.status}" '
+                f'ke "{new_status}".',
+                redirect_to=halaman_edit
+            )
 
-            if new_status == Rental.STATUS_BATAL:
-                _batalkan_oleh_admin(rental, reason)
-            else:
-                old_status = rental.change_status(new_status)
-                if old_status:
-                    db.session.add(Notification.status_changed(rental, old_status))
-                    if (
-                        rental.fine_amount > 0
-                        and new_status in [Rental.STATUS_PENGEMBALIAN, Rental.STATUS_SELESAI]
-                    ):
-                        db.session.add(Notification.fine_issued(rental))
+        ubah_sopir = bool(rental.with_driver and driver_id)
+        id_sopir = (
+            _validasi_sopir(driver_id, rental, halaman_edit) if ubah_sopir else None
+        )
 
-        if rental.with_driver and driver_id:
-            rental.driver_id = None if driver_id == 'none' else int(driver_id)
+        # Semua perubahan disimpan dalam satu transaksi.
+        with simpan_perubahan(
+            'Data penyewaan gagal diperbarui. Silakan coba lagi.',
+            redirect_to=halaman_edit
+        ):
+            if new_status != rental.status:
+                if new_status == Rental.STATUS_BATAL:
+                    _batalkan_oleh_admin(rental, reason)
+                else:
+                    _ubah_status_admin(rental, new_status)
 
-        # Opsi pelunasan denda oleh admin
-        if 'fine_paid' in request.form:
-            rental.fine_paid = (request.form.get('fine_paid') == '1')
+            if ubah_sopir:
+                rental.driver_id = id_sopir
 
-        db.session.commit()
+            # Opsi pelunasan denda oleh admin
+            if 'fine_paid' in request.form:
+                rental.fine_paid = (request.form.get('fine_paid') == '1')
+
         flash('Data penyewaan berhasil diperbarui.')
         return redirect(url_for('main.admin_penyewaan'))
 
