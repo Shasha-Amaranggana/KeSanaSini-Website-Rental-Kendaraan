@@ -209,41 +209,66 @@ class StandardRentalPricing(AbstractRentalPricing):
         )
 
 
-# [OOP - INTERFACE]: kontrak satu komponen biaya (hanya satu method abstrak, tanpa logika).
-# Prinsip SOLID: Interface Segregation (kontrak kecil) dan Open/Closed
-# (biaya baru cukup dibuat sebagai class baru tanpa mengubah class lama).
+# [OOP - INTERFACE]: kontrak satu komponen biaya sewa.
+# Interface hanya berisi method abstrak, tanpa logika. Setiap jenis biaya
+# MENGHITUNG sendiri nominalnya, sehingga ComponentRentalPricing cukup
+# memanggil cost() tanpa tahu cara menghitung tiap biaya (polimorfisme).
+# SOLID: Open/Closed (biaya baru = class baru) dan Interface Segregation
+# (kontrak hanya satu kemampuan).
 class CostComponent(ABC):
 
     @abstractmethod
     def cost(self, rental):
-        # Setiap komponen biaya harus mengembalikan nominal biayanya.
+        # Mengembalikan nominal biaya (int) untuk satu pesanan.
         raise NotImplementedError
 
 
-# [OOP - POLIMORFISME]: setiap komponen mengimplementasikan cost() dengan caranya sendiri.
+# [OOP - IMPLEMENTASI INTERFACE + POLIMORFISME]: rumus tiap biaya dipindah ke
+# sini, jadi tiap class mengimplementasi cost() dengan cara yang berbeda.
 class VehicleCost(CostComponent):
     def cost(self, rental):
-        return rental.vehicle_cost
+        # Harga kendaraan dikalikan lama penyewaan.
+        if rental.vehicle is None:
+            # Tanpa guard ini muncul AttributeError mentah, bahkan saat flush (lihat
+            # TransactionTotalService) sehingga seluruh commit gagal tanpa penjelasan.
+            raise EntityNotFoundError('Kendaraan pada pesanan ini tidak ditemukan.')
+        return rental.duration_days * rental.vehicle.price_per_day
 
 
 class DriverCost(CostComponent):
     def cost(self, rental):
-        return rental.driver_cost
+        # Biaya sopir hanya dihitung jika pelanggan memilih sopir.
+        return rental.duration_days * rental.DRIVER_FEE if rental.with_driver else 0
 
 
 class AccessoriesCost(CostComponent):
     def cost(self, rental):
-        return rental.accessories_cost
+        # Menjumlahkan harga semua aksesori yang dipilih.
+        return sum(rental.ACCESSORIES[k][1] for k in rental.accessory_keys)
 
 
 class InsuranceCost(CostComponent):
     def cost(self, rental):
-        return rental.insurance_cost
+        # Menghitung biaya asuransi sesuai pilihan dan durasi sewa.
+        kode = rental.insurance or 'dasar'
+        if kode not in rental.INSURANCES:
+            # Jalur baca tetap toleran (data lama), tetapi tidak lagi diam-diam.
+            _log.warning('Asuransi tidak dikenal pada pesanan %s: %r (dihitung Rp0).',
+                        rental.id, kode)
+        price = rental.INSURANCES.get(kode, ('', 0))[1]
+        return price * rental.duration_days
+
+
+# Satu objek per jenis biaya, dipakai bersama oleh Rental dan penghitung total.
+_VEHICLE_COST = VehicleCost()
+_DRIVER_COST = DriverCost()
+_ACCESSORIES_COST = AccessoriesCost()
+_INSURANCE_COST = InsuranceCost()
 
 
 # Menghitung total dari daftar komponen biaya yang diberikan.
-# [SOLID - DEPENDENCY INVERSION]: bergantung pada CostComponent, bukan pada biaya konkret.
-# Hasilnya sama persis dengan StandardRentalPricing.
+# [SOLID - DEPENDENCY INVERSION]: bergantung pada interface CostComponent,
+# bukan pada biaya konkret. Hasilnya sama dengan StandardRentalPricing.
 class ComponentRentalPricing(AbstractRentalPricing):
 
     def __init__(self, components):
@@ -255,10 +280,10 @@ class ComponentRentalPricing(AbstractRentalPricing):
 
 # Objek ini digunakan oleh Rental untuk menghitung total biaya.
 _RENTAL_PRICING = ComponentRentalPricing([
-    VehicleCost(),
-    DriverCost(),
-    AccessoriesCost(),
-    InsuranceCost(),
+    _VEHICLE_COST,
+    _DRIVER_COST,
+    _ACCESSORIES_COST,
+    _INSURANCE_COST,
 ])
 
 
@@ -1341,33 +1366,23 @@ class Rental(db.Model):
 
     @property
     def vehicle_cost(self):
-        # Harga kendaraan dikalikan lama penyewaan.
-        if self.vehicle is None:
-            # Tanpa guard ini muncul AttributeError mentah, bahkan saat flush (lihat
-            # TransactionTotalService) sehingga seluruh commit gagal tanpa penjelasan.
-            raise EntityNotFoundError('Kendaraan pada pesanan ini tidak ditemukan.')
-        return self.duration_days * self.vehicle.price_per_day
+        # Dihitung oleh komponen biaya kendaraan.
+        return _VEHICLE_COST.cost(self)
 
     @property
     def driver_cost(self):
-        # Biaya sopir hanya dihitung jika pelanggan memilih sopir.
-        return self.duration_days * self.DRIVER_FEE if self.with_driver else 0
+        # Dihitung oleh komponen biaya sopir.
+        return _DRIVER_COST.cost(self)
 
     @property
     def accessories_cost(self):
-        # Menjumlahkan harga semua aksesori yang dipilih.
-        return sum(self.ACCESSORIES[k][1] for k in self.accessory_keys)
+        # Dihitung oleh komponen biaya aksesori.
+        return _ACCESSORIES_COST.cost(self)
 
     @property
     def insurance_cost(self):
-        # Menghitung biaya asuransi sesuai pilihan dan durasi sewa.
-        kode = self.insurance or 'dasar'
-        if kode not in self.INSURANCES:
-            # Jalur baca tetap toleran (data lama), tetapi tidak lagi diam-diam.
-            _log.warning('Asuransi tidak dikenal pada pesanan %s: %r (dihitung Rp0).',
-                        self.id, kode)
-        price = self.INSURANCES.get(kode, ('', 0))[1]
-        return price * self.duration_days
+        # Dihitung oleh komponen biaya asuransi.
+        return _INSURANCE_COST.cost(self)
 
     # ABSTRAKSI:
     # Perhitungan total diserahkan kepada objek penghitung harga sewa.
