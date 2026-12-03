@@ -39,6 +39,37 @@
     </div>
 </section>
 
+<!-- ================= KENDARAAN TERLARIS (KOLEKSI & GENERICS) ================= -->
+<!-- Data dari LaporanRental.kendaraan_terlaris(): setiap p = Pasangan[RingkasanKendaraan, int] -->
+<section class="panel">
+    <div class="panel-head">
+        <div class="panel-title">Kendaraan Terlaris</div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Kendaraan</th>
+                <th>Jenis</th>
+                <th>Disewa</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for p in kendaraan_terlaris %}
+            <tr>
+                <td>{{ loop.index }}</td>
+                <td>{{ p.pertama.nama }}</td>
+                <td>{{ p.pertama.jenis }}</td>
+                <td>{{ p.kedua }}x</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4">Belum ada pesanan lunas.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+
 <!-- ================= TABEL PENYEWAAN TERBARU ================= -->
 <section class="panel">
     <div class="panel-head">

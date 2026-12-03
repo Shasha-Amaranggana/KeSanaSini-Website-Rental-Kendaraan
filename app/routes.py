@@ -18,7 +18,7 @@
 from flask import jsonify, Blueprint, render_template, request, redirect, url_for, flash, session, current_app
 # Mengimpor model database yang digunakan dalam proses website.
 from app.models import (
-    User, Vehicle, Rental, RentalCancellation, Review, Driver, Notification)
+    User, Vehicle, Rental, RentalCancellation, Review, Driver, Notification, LaporanRental)
 # Mengimpor fungsi untuk pencarian dengan beberapa kondisi.
 from sqlalchemy import or_
 # Mengimpor fungsi pengelolaan tanggal dan waktu.
@@ -2675,6 +2675,11 @@ def admin_dashboard():
                          db.func.date(Rental.created_at) == today.isoformat())
                  .count())
 
+    # ---------- KENDARAAN TERLARIS ----------
+    # [KOLEKSI & GENERICS]: LaporanRental merangkum pesanan sah (lunas, tidak batal).
+    # Hasilnya list[Pasangan[RingkasanKendaraan, int]] -> (kendaraan, jumlah disewa).
+    kendaraan_terlaris = LaporanRental.dari_database().kendaraan_terlaris(3)
+
     # ---------- TABEL PENYEWAAN TERBARU (search + pagination) ----------
     q = request.args.get('q', '').strip()
     page = request.args.get('page', 1, type=int)
@@ -2701,6 +2706,7 @@ def admin_dashboard():
         running=running,
         waiting=waiting,
         new_today=new_today,
+        kendaraan_terlaris=kendaraan_terlaris,
         pagination=pagination,
         q=q,
         statuses=Rental.ALL_STATUS,
