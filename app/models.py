@@ -1401,11 +1401,33 @@ class Rental(db.Model):
         # Dihitung oleh komponen biaya asuransi.
         return _INSURANCE_COST.cost(self)
 
+    # [SOLID - DEPENDENCY INVERSION]: Rental hanya mengenal kontrak AbstractRentalPricing,
+    # bukan objek global _RENTAL_PRICING. Penghitung bawaan diambil dari PRICING (atribut
+    # class) dan bisa diganti lewat use_pricing() (seluruh Rental) atau with_pricing() (satu
+    # pesanan), tanpa mengubah rumus. Hasil total_price tetap sama dengan sebelumnya.
+    PRICING = _RENTAL_PRICING
+
+    @classmethod
+    def use_pricing(cls, pricing):
+        if not isinstance(pricing, AbstractRentalPricing):
+            raise TypeError('pricing harus turunan AbstractRentalPricing.')
+        cls.PRICING = pricing
+
+    def with_pricing(self, pricing):
+        if not isinstance(pricing, AbstractRentalPricing):
+            raise TypeError('pricing harus turunan AbstractRentalPricing.')
+        self.__dict__['_pricing_override'] = pricing
+        return self
+
+    @property
+    def pricing(self):
+        return self.__dict__.get('_pricing_override') or type(self).PRICING
+
     # ABSTRAKSI:
-    # Perhitungan total diserahkan kepada objek penghitung harga sewa.
+    # Perhitungan total diserahkan kepada objek penghitung harga sewa yang disuntikkan.
     @property
     def total_price(self):
-        return _RENTAL_PRICING.calculate_total(self)
+        return self.pricing.calculate_total(self)
 
     
     # ──────────────────────────────────────────────────────────────────────────

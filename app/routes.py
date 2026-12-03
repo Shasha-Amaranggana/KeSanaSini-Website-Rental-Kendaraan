@@ -1336,16 +1336,17 @@ def kelola_akun():
             # Proses upload foto profil (disimpan di uploads/profil, sama seperti admin)
             foto_baru = request.files.get('foto_profil')
             foto_lama = None
+            file_store = get_file_store()
 
-            if FILE_STORE.has_file(foto_baru):
-                pesan_foto = FILE_STORE.check_image(foto_baru, 'Foto profil')
+            if file_store.has_file(foto_baru):
+                pesan_foto = file_store.check_image(foto_baru, 'Foto profil')
 
                 if pesan_foto:
                     flash(pesan_foto, 'error')
                     return redirect(url_for('main.kelola_akun'))
 
                 foto_lama = user.profile_photo
-                user.profile_photo = FILE_STORE.save(
+                user.profile_photo = file_store.save(
                     foto_baru, 'profil', f'user_{user.id}'
                 )
 
@@ -1353,7 +1354,7 @@ def kelola_akun():
 
             # Hapus foto profil lama setelah foto baru berhasil disimpan
             if foto_lama:
-                FILE_STORE.delete(foto_lama, 'profil')
+                file_store.delete(foto_lama, 'profil')
 
             # Perbarui nama yang disimpan dalam session            session['user_name'] = user.name
             session['user_email'] = user.email
@@ -2115,23 +2116,36 @@ class PickupExpiredRule(ReminderRule):
 class ReminderService:
 
     def __init__(self, rules):
-        self._rules = list(rules)
+        self._rules = []
+        for rule in rules:
+            self.add_rule(rule)
+
+    def add_rule(self, rule):
+        if not isinstance(rule, ReminderRule):
+            raise TypeError('rule harus turunan ReminderRule.')
+        self._rules.append(rule)
+        return self
 
     def check(self, user_id=None):
         now = datetime.now()
         return sum(rule.run(user_id, now) for rule in self._rules)
 
 
-def periksa_pengingat_dan_denda(user_id=None):
+# Daftar aturan bawaan. Aturan baru cukup ditambahkan di sini (atau lewat add_rule),
+# logika ReminderService tidak perlu diubah.
+DEFAULT_REMINDER_RULES = (PaymentReminderRule, ReturnReminderRule, PickupExpiredRule)
+
+
+def build_reminder_service(rules=None):
+    return ReminderService(rules if rules is not None else [cls() for cls in DEFAULT_REMINDER_RULES])
+
+
+def periksa_pengingat_dan_denda(user_id=None, service=None):
     """
     Memeriksa pengingat pembayaran, pengembalian, dan denda.
     Pengingat H-3 hari yang sudah ada tetap dipertahankan.
     """
-    jumlah_baru = ReminderService([
-        PaymentReminderRule(),
-        ReturnReminderRule(),
-        PickupExpiredRule(),
-    ]).check(user_id)
+    jumlah_baru = (service or build_reminder_service()).check(user_id)
 
     if jumlah_baru:
         db.session.commit()
@@ -3544,8 +3558,22 @@ class BaseUserService(ABC):
 
     # [SOLID - DEPENDENCY INVERSION]: service menerima objek FileStore dari luar.
     # Tipe yang dikenal hanya interface FileStore, bukan ProfileFileStore.
+    # Bila tidak diberi, penyimpanan diambil saat dipakai lewat get_file_store(),
+    # sehingga service tidak terikat langsung pada objek global FILE_STORE.
     def __init__(self, file_store=None):
-        self.files = file_store or FILE_STORE
+        self._files = None
+        if file_store is not None:
+            self.files = file_store
+
+    @property
+    def files(self):
+        return self._files or get_file_store()
+
+    @files.setter
+    def files(self, store):
+        if not isinstance(store, FileStore):
+            raise TypeError('file_store harus turunan FileStore.')
+        self._files = store
 
     # [OOP - ABSTRACT CLASS]: 'model' wajib diisi kelas turunan
     # (mis. model = Customer). Kelas ini tidak bisa dibuat langsung.
@@ -3708,6 +3736,57 @@ class ProfileFileStore(FileStore):
 # Satu-satunya tempat yang menentukan implementasi FileStore yang dipakai aplikasi.
 # Mengganti penyimpanan (mis. ke cloud) cukup mengganti baris ini.
 FILE_STORE = ProfileFileStore()
+
+
+# [SOLID - DEPENDENCY INVERSION]: titik tunggal pengambilan penyimpanan file.
+# Kode lain memanggil get_file_store(), bukan FILE_STORE. Implementasi bisa diganti
+# per aplikasi lewat register_file_store(app, store) tanpa mengubah service.
+def register_file_store(app, store):
+    if not isinstance(store, FileStore):
+        raise TypeError('store harus turunan FileStore.')
+    app.extensions['file_store'] = store
+
+
+def get_file_store():
+    try:
+        store = current_app.extensions.get('file_store')
+    except RuntimeError:  # di luar konteks aplikasi
+        store = None
+    return store or FILE_STORE
+
+
+# [OOP - IMPLEMENTASI INTERFACE]: penyimpanan tiruan di memori untuk pengujian
+# (tidak menyentuh disk). Dapat menggantikan ProfileFileStore (Liskov).
+class InMemoryFileStore(FileStore):
+
+    def __init__(self):
+        self.saved = {}  # {(sub, filename): file_storage}
+        self._counter = 0
+
+    @staticmethod
+    def _ext(file_storage):
+        name = file_storage.filename or ''
+        return name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+
+    def has_file(self, file_storage):
+        return bool(file_storage and getattr(file_storage, 'filename', None))
+
+    def check_image(self, file_storage, label):
+        if not self.has_file(file_storage):
+            return None
+        if self._ext(file_storage) not in ProfileFileStore.IMAGE_EXT:
+            return f'{label} harus berformat JPG, JPEG, PNG, atau WEBP.'
+        return None
+
+    def save(self, file_storage, sub, prefix):
+        self._counter += 1
+        filename = f'{prefix}_{self._counter}.{self._ext(file_storage)}'
+        self.saved[(sub, filename)] = file_storage
+        return filename
+
+    def delete(self, filename, sub):
+        if filename:
+            self.saved.pop((sub, filename), None)
 
 
 # [OOP - PEWARISAN & ENKAPSULASI LOGIKA BISNIS]:
