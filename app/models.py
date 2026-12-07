@@ -64,6 +64,8 @@ from typing import Generic, TypeVar
 #   ├─ DataConflictError (409)     : data bentrok saat disimpan (unique/foreign key)
 #   ├─ DatabaseOperationError (500): kegagalan database lain
 #   └─ FileStorageError (500)      : gagal menulis/menyalin berkas dokumen
+# ═════════════════════════════════════════════════════════════
+
 class AppError(Exception):
     """Induk semua error aplikasi. Handler di routes.py cukup mengenali kelas ini."""
     code = 'APP_ERROR'
@@ -83,7 +85,9 @@ class AppError(Exception):
                           'details': self.details}}
 
 
-# ---- Input dari pengguna tidak valid ----
+# ═════════════════════════════════════════════════════════════════════════
+#                   [INPUT DARI PENGGUNA TIDAK VALID]
+# ═════════════════════════════════════════════════════════════════════════
 class InputValidationError(AppError):
     code = 'VALIDATION_ERROR'
     http_status = 422
@@ -105,14 +109,19 @@ class InvalidInsuranceError(InputValidationError):
     code = 'INVALID_INSURANCE'
 
 
-# ---- Data tidak ditemukan ----
+# ═════════════════════════════════════════════════════════════════════════
+#                        [DATA TIDAK DITEMUKAN]
+# ═════════════════════════════════════════════════════════════════════════
 class EntityNotFoundError(AppError):
     code = 'NOT_FOUND'
     http_status = 404
     default_message = 'Data yang dicari tidak ditemukan.'
 
 
-# ---- Aturan bisnis dilanggar (input benar, tetapi kondisi tidak mengizinkan) ----
+# ═════════════════════════════════════════════════════════════════════════
+#                       [ATURAN BISNIS DILANGGAR]
+# ═════════════════════════════════════════════════════════════════════════
+# Iinput benar, tetapi kondisi tidak mengizinkan
 class BusinessRuleError(AppError):
     code = 'BUSINESS_RULE'
     http_status = 409
@@ -137,7 +146,9 @@ class VehicleUnavailableError(BusinessRuleError):
     code = 'VEHICLE_UNAVAILABLE'
 
 
-# ---- Masalah data, database, dan berkas ----
+# ═════════════════════════════════════════════════════════════════════════
+#                   [MASALAH DATA, DATABASE, DAN BERKAS]
+# ═════════════════════════════════════════════════════════════════════════
 class DataConflictError(AppError):
     code = 'DATA_CONFLICT'
     http_status = 409
@@ -155,7 +166,11 @@ class FileStorageError(AppError):
     default_message = 'Berkas gagal disimpan. Silakan coba lagi.'
 
 
-# ---- Fungsi validasi kecil yang dipakai berulang oleh setter di bawah ----
+# ═════════════════════════════════════════════════════════════════════════
+#                   [FUNGSI-FUNGSI PENDUKUNG LAINNYA]
+# ═════════════════════════════════════════════════════════════════════════
+# Fungsi validasi kecil yang dipakai berulang oleh setter di bawah
+
 # Memastikan jam berformat HH:MM (contoh 09:30). Raise InvalidTimeError jika tidak.
 def _cek_jam(nilai, label):
     try:
@@ -166,7 +181,6 @@ def _cek_jam(nilai, label):
             details={'value': nilai}
         ) from e
     return nilai
-
 
 # Memastikan rating berupa bilangan bulat 1-5. boleh_kosong=True untuk rating sopir.
 def _cek_rating(nilai, label, boleh_kosong=False):
@@ -186,10 +200,9 @@ def _cek_rating(nilai, label, boleh_kosong=False):
 
 # Menentukan method yang harus dimiliki oleh class penghitung harga.
 # [OOP - ABSTRAKSI]: class abstrak (ABC) dengan @abstractmethod yang mendefinisikan kontrak perhitungan harga.
-# [SOLID - INTERFACE SEGREGATION PRINCIPLE]: kontrak hanya berisi SATU method (calculate_total) yang
+# [SOLID - INTERFACE SEGREGATION PRINCIPLE]: kontrak hanya berisi SATU method (calculate_total) yang 
 # memang dibutuhkan semua penghitung harga, jadi tidak ada class yang dipaksa menulis method yang tidak dipakainya.
 class AbstractRentalPricing(ABC):
-
     @abstractmethod
     def calculate_total(self, rental):
         # Setiap class turunannya harus menyediakan cara menghitung total.
@@ -214,18 +227,19 @@ class StandardRentalPricing(AbstractRentalPricing):
         )
 
 
-# [OOP - INTERFACE]: kontrak satu komponen biaya (hanya satu method abstrak, tanpa logika).
-# Prinsip SOLID: Interface Segregation (kontrak kecil) dan Open/Closed
-# (biaya baru cukup dibuat sebagai class baru tanpa mengubah class lama).
-# [SOLID - INTERFACE SEGREGATION PRINCIPLE]: kontrak hanya berisi SATU method (cost) yang memang
-# dibutuhkan semua komponen biaya, jadi tidak ada class yang dipaksa menulis method yang tidak dipakainya.
-# [SOLID - LISKOV SUBSTITUTION PRINCIPLE]: setiap komponen menepati janji CostComponent (mengembalikan nominal biaya berupa angka).
-# [OOP - INTERFACE]: kontrak satu komponen biaya sewa.
-# Interface hanya berisi method abstrak, tanpa logika. Setiap jenis biaya
-# MENGHITUNG sendiri nominalnya, sehingga ComponentRentalPricing cukup
-# memanggil cost() tanpa tahu cara menghitung tiap biaya (polimorfisme).
-# SOLID: Open/Closed (biaya baru = class baru) dan Interface Segregation
-# (kontrak hanya satu kemampuan).
+# [OOP - INTERFACE]: kontrak satu komponen biaya sewa, hanya berisi satu method
+# abstrak (cost()), tanpa logika. Setiap jenis biaya MENGHITUNG sendiri nominalnya,
+# sehingga ComponentRentalPricing cukup memanggil cost() tanpa tahu cara menghitung
+# tiap biaya (polimorfisme).
+# [SOLID - OPEN/CLOSED PRINCIPLE]: biaya baru cukup dibuat sebagai class baru yang
+# mengimplementasikan cost(), tanpa mengubah CostComponent maupun class biaya lama
+# yang sudah ada.
+# [SOLID - INTERFACE SEGREGATION PRINCIPLE]: kontrak hanya berisi SATU method (cost)
+# yang memang dibutuhkan semua komponen biaya, jadi tidak ada class yang dipaksa
+# menulis method yang tidak dipakainya.
+# [SOLID - LISKOV SUBSTITUTION PRINCIPLE]: setiap komponen menepati janji
+# CostComponent (mengembalikan nominal biaya berupa angka), sehingga semua turunan
+# bisa saling menggantikan sebagai komponen biaya di ComponentRentalPricing.
 class CostComponent(ABC):
 
     @abstractmethod
@@ -236,6 +250,7 @@ class CostComponent(ABC):
 
 # [OOP - IMPLEMENTASI INTERFACE + POLIMORFISME]: rumus tiap biaya dipindah ke
 # sini, jadi tiap class mengimplementasi cost() dengan cara yang berbeda.
+
 class VehicleCost(CostComponent):
     def cost(self, rental):
         # Harga kendaraan dikalikan lama penyewaan.
@@ -245,18 +260,15 @@ class VehicleCost(CostComponent):
             raise EntityNotFoundError('Kendaraan pada pesanan ini tidak ditemukan.')
         return rental.duration_days * rental.vehicle.price_per_day
 
-
 class DriverCost(CostComponent):
     def cost(self, rental):
         # Biaya sopir hanya dihitung jika pelanggan memilih sopir.
         return rental.duration_days * rental.DRIVER_FEE if rental.with_driver else 0
 
-
 class AccessoriesCost(CostComponent):
     def cost(self, rental):
         # Menjumlahkan harga semua aksesori yang dipilih.
         return sum(rental.ACCESSORIES[k][1] for k in rental.accessory_keys)
-
 
 class InsuranceCost(CostComponent):
     def cost(self, rental):
@@ -278,14 +290,13 @@ _INSURANCE_COST = InsuranceCost()
 
 
 # Menghitung total dari daftar komponen biaya yang diberikan.
-# [SOLID - DEPENDENCY INVERSION]: bergantung pada CostComponent, bukan pada biaya konkret.
-# Hasilnya sama persis dengan StandardRentalPricing.
-# [SOLID - LISKOV SUBSTITUTION PRINCIPLE]: menepati janji AbstractRentalPricing (mengembalikan total
-# biaya berupa angka). Dengan empat komponen yang didaftarkan di _RENTAL_PRICING, hasilnya
-# sama persis dengan StandardRentalPricing, jadi keduanya bisa saling menggantikan dan
-# Rental.total_price tidak terpengaruh.
-# [SOLID - DEPENDENCY INVERSION]: bergantung pada interface CostComponent,
-# bukan pada biaya konkret. Hasilnya sama dengan StandardRentalPricing.
+# [SOLID - DEPENDENCY INVERSION PRINCIPLE]: bergantung pada interface CostComponent,
+# bukan pada biaya konkret. Rental.total_price tidak perlu tahu jenis biaya apa saja
+# yang ada, cukup memanggil calculate_total() lewat kontrak AbstractRentalPricing.
+# [SOLID - LISKOV SUBSTITUTION PRINCIPLE]: menepati janji AbstractRentalPricing
+# (mengembalikan total biaya berupa angka). Dengan empat komponen yang didaftarkan di
+# _RENTAL_PRICING, hasilnya sama persis dengan StandardRentalPricing, jadi keduanya
+# bisa saling menggantikan dan Rental.total_price tidak terpengaruh.
 class ComponentRentalPricing(AbstractRentalPricing):
 
     def __init__(self, components):
@@ -310,7 +321,6 @@ _RENTAL_PRICING = ComponentRentalPricing([
 # ═════════════════════════════════════════════════════════════════════════════
 # User mewarisi db.Model agar dapat dipetakan ke tabel database.
 class User(db.Model):
-
 
 
     # ═════════════════════════════════════════════════════════════════════════
@@ -494,7 +504,6 @@ class User(db.Model):
 
 # Menyimpan data kendaraan yang tersedia untuk disewa.
 class Vehicle(db.Model):
-
 
 
     # ═════════════════════════════════════════════════════════════════════════
@@ -882,6 +891,7 @@ class Driver(db.Model):
         self.__ktp_photo = value
     ktp_photo = synonym("_Driver__ktp_photo", descriptor=property(get_ktp_photo, set_ktp_photo))
 
+
     # ═════════════════════════════════════════════════════════════════════════
     #                           [METHOD DRIVER]
     # ═════════════════════════════════════════════════════════════════════════
@@ -891,7 +901,7 @@ class Driver(db.Model):
         # Membuat kode sopir dari ID-nya.
         return f"SP{self.id:03d}"
 
-# [OOP - ENKAPSULASI]: query penyewaan aktif dibungkus di dalam objek sopir.
+    # [OOP - ENKAPSULASI]: query penyewaan aktif dibungkus di dalam objek sopir.
     @property
     def current_rental(self):
         # Mengambil pesanan aktif terbaru yang menggunakan sopir ini.
@@ -905,7 +915,7 @@ class Driver(db.Model):
                 .order_by(Rental.start_date.desc())
                 .first())
 
-# [OOP - ABSTRAKSI]: menyembunyikan aturan penentuan status dari pemanggil.
+    # [OOP - ABSTRAKSI]: menyembunyikan aturan penentuan status dari pemanggil.
     @property
     def status_label(self):
         # Menentukan status sopir berdasarkan pesanan aktifnya.
@@ -926,10 +936,10 @@ class Driver(db.Model):
                         Rental.created_at >= batas)
                 .count())
 
-# [OOP - ENKAPSULASI]: agregasi rating dihitung di dalam class.
-# [KOLEKSI - SET + TUPLE]: set comprehension membuang pasangan (user, kendaraan) yang kembar,
-# sehingga pelanggan yang menyewa kendaraan sama berkali-kali tidak membuat ulasannya
-# terhitung berulang. Isinya tuple karena isi set wajib hashable (list tidak bisa).
+    # [OOP - ENKAPSULASI]: agregasi rating dihitung di dalam class.
+    # [KOLEKSI - SET + TUPLE]: set comprehension membuang pasangan (user, kendaraan) yang kembar,
+    # sehingga pelanggan yang menyewa kendaraan sama berkali-kali tidak membuat ulasannya
+    # terhitung berulang. Isinya tuple karena isi set wajib hashable (list tidak bisa).
     @property
     def avg_rating(self):
         # Menghitung rata-rata ulasan dari kendaraan pada pesanan yang selesai.
@@ -939,7 +949,7 @@ class Driver(db.Model):
                  for rv in Review.query.filter_by(user_id=u, vehicle_id=v)]
         return round(sum(nilai) / len(nilai), 2) if nilai else 0
 
-# [OOP - ENKAPSULASI]: agregasi rating dihitung di dalam class.
+    # [OOP - ENKAPSULASI]: agregasi rating dihitung di dalam class.
     @property
     def rating_label(self):
         # Mengubah nilai rata-rata menjadi keterangan.
@@ -959,7 +969,6 @@ class Driver(db.Model):
 # Menyimpan pesanan sewa beserta biaya, status, dan denda.
 class Rental(db.Model):
     
-
 
     # ═════════════════════════════════════════════════════════════════════════
     #                           [ATRIBUT RENTAL]
@@ -1150,8 +1159,6 @@ class Rental(db.Model):
 
     # Informasi pembayaran dan pembatalan.
 
-
-# [OOP - ENKAPSULASI]: data pembayaran bersifat dan hanya diakses lewat getter/setter.
     __payment_method      = db.Column("payment_method", db.String(50), nullable=True)
     # Getter dan setter untuk atribut payment_method.
     def get_payment_method(self):
@@ -1160,7 +1167,6 @@ class Rental(db.Model):
         self.__payment_method = value
     payment_method = synonym("_Rental__payment_method", descriptor=property(get_payment_method, set_payment_method))
 
-# [OOP - ENKAPSULASI]: data pembayaran bersifat dan hanya diakses lewat getter/setter.
     __payment_status      = db.Column("payment_status", db.String(20), nullable=False, default='Belum Lunas') # 'Lunas' / 'Belum Lunas'
     # Getter dan setter untuk atribut payment_status.
     def get_payment_status(self):
@@ -1416,7 +1422,7 @@ class Rental(db.Model):
     # ↪  [BATAS WAKTU PENYEWAAN ATURAN]
     # ──────────────────────────────────────────────────────────────────────────
 
-#[OOP - ENKAPSULASI]: aturan "dibayar tapi tidak diambil" dibungkus di model, bukan di route.
+    #[OOP - ENKAPSULASI]: aturan "dibayar tapi tidak diambil" dibungkus di model, bukan di route.
     @property
     def is_pickup_expired(self):
         # Memeriksa apakah batas waktu pengambilan sudah lewat.
@@ -1667,13 +1673,12 @@ class Rental(db.Model):
 
 
 # ═════════════════════════════════════════════════════════════
-#   F.   |   HISTORY PESANAN MODEL (HISTORY MODEL)
+#   G.   |   HISTORY PESANAN MODEL (CLASS HISTORI RENTAL)
 # ═════════════════════════════════════════════════════════════
 
 # Menyimpan catatan setiap perubahan status pesanan.
 class RentalStatusHistory(db.Model):
     
-
 
     # ═════════════════════════════════════════════════════════════════════════
     #                           [ATRIBUT RENTAL HISTORI]
@@ -1732,12 +1737,11 @@ class RentalStatusHistory(db.Model):
 
 
 # ═════════════════════════════════════════════════════════════
-#   H.   |   RENTAL CANCELLATION MODEL
+#   H.   |   RENTAL CANCELLATION MODEL (CLASS PEMBATALAN RENTAL)
 # ═════════════════════════════════════════════════════════════
 
 # Menyimpan pengajuan pembatalan dan proses pengembalian dana.
 class RentalCancellation(db.Model):
-
 
 
     # ═════════════════════════════════════════════════════════════════════════
@@ -1890,6 +1894,7 @@ class RentalCancellation(db.Model):
 
     # Menghubungkan data pembatalan dengan pesanan terkait.
     rental = db.relationship('Rental', back_populates='cancellations')
+
 
     # ═════════════════════════════════════════════════════════════════════════
     #                [METHOD & PROPERTI OOP RENTAL CANCELLATION]
@@ -2057,12 +2062,11 @@ class RentalCancellation(db.Model):
 
 
 # ═════════════════════════════════════════════════════════════
-#   I.   |   REVIEW MODEL
+#   I.   |   REVIEW MODEL (CLASS ULASAN)
 # ═════════════════════════════════════════════════════════════
 
 # Menyimpan ulasan pelanggan terhadap kendaraan.
 class Review(db.Model):
-
 
 
     # ═════════════════════════════════════════════════════════════════════════
@@ -2150,13 +2154,13 @@ class Review(db.Model):
     rental      = db.relationship('Rental', backref=db.backref('reviews', lazy=True))
 
 
+
 # ═════════════════════════════════════════════════════════════
-#   J.   |   NOTIFICATION MODEL
+#   J.   |   NOTIFICATION MODEL (CLASS NOTIFIKASI)
 # ═════════════════════════════════════════════════════════════
 
 # Menyimpan notifikasi dan informasi tampilannya di website.
 class Notification(db.Model):
-
 
 
     # ═════════════════════════════════════════════════════════════════════════
@@ -2473,7 +2477,7 @@ class Notification(db.Model):
             new_status=rental.status,
         )
 
-# [OOP - FACTORY METHOD & ENKAPSULASI NOTIFIKASI]
+    # [OOP - FACTORY METHOD & ENKAPSULASI NOTIFIKASI]
     @classmethod
     def payment_reminder(cls, rental, category):
         # Membuat notifikasi pengingat pembayaran berdasarkan kategori
@@ -2546,7 +2550,7 @@ class Notification(db.Model):
             new_status=rental.status,
         )
 
-# [OOP - FACTORY METHOD & ENKAPSULASI NOTIFIKASI]
+    # [OOP - FACTORY METHOD & ENKAPSULASI NOTIFIKASI]
     @classmethod
     def payment_cancelled(cls, rental, old_status=None):
         """Membuat notifikasi pembatalan otomatis akibat pembayaran kedaluwarsa."""
@@ -2567,7 +2571,7 @@ class Notification(db.Model):
             new_status=Rental.STATUS_BATAL,
         )
 
-# [OOP - FACTORY METHOD & ENKAPSULASI NOTIFIKASI]
+    # [OOP - FACTORY METHOD & ENKAPSULASI NOTIFIKASI]
     @classmethod
     def pickup_expired(cls, rental, old_status=None):
         """Membuat notifikasi pembatalan otomatis karena kendaraan tidak diambil."""
@@ -2637,14 +2641,16 @@ class Notification(db.Model):
 #
 #              db.Model
 #                 |
-#                User <-----+
-#               /    \      |  ProfileMixin
-#              /      \     +--------+
-#             v        v             |
-#         Customer    Admin <--------+
-#                       |
-#                       v
-#                   SuperAdmin
+#                 v
+#                User      ProfileMixin
+#                 |             |  
+#                 |_____________|  
+#                 |             |  
+#                 v             v
+#              Customer       Admin 
+#                               |
+#                               v
+#                          SuperAdmin
 #
 # ═════════════════════════════════════════════════════════════
 
@@ -2690,7 +2696,7 @@ class ProfileMixin:
 
 
 # ═════════════════════════════════════════════════════════════
-#   L.   |   CUSTOMER MODEL
+#   L.   |   CUSTOMER MODEL (CLASS CUSTOMER)
 # ═════════════════════════════════════════════════════════════
 
 # Customer mewarisi User dan menggunakan fitur profil dari ProfileMixin.
@@ -2731,7 +2737,7 @@ class Customer(ProfileMixin, User):
 
 
 # ═════════════════════════════════════════════════════════════
-#   M.   |   ADMIN MODEL
+#   M.   |   ADMIN MODEL (CLASS ADMIN)
 # ═════════════════════════════════════════════════════════════
 
 # Admin mewarisi User dan memiliki fitur profil yang sama dengan Customer
@@ -2765,7 +2771,7 @@ class Admin(ProfileMixin, User):
 
 
 # ═════════════════════════════════════════════════════════════
-#   N.   |   SUPERADMIN MODEL
+#   N.   |   SUPERADMIN MODEL (CLASS SUPERADMIN)
 # ═════════════════════════════════════════════════════════════
 
 # SuperAdmin mewarisi Admin dan memiliki penanda hak akses tertinggi.
@@ -2796,6 +2802,7 @@ class SuperAdmin(Admin):
 # ═════════════════════════════════════════════════════════════
 #   TOTAL TRANSAKSI PELANGGAN (REAL TIME, TERSIMPAN DI DATABASE)
 # ═════════════════════════════════════════════════════════════
+
 # Setiap pesanan dibuat / diubah / dihapus, kolom user.total_transaction
 # langsung dihitung ulang. Yang dihitung: pesanan sudah Lunas dan tidak Batal.
 from sqlalchemy import event as _sa_event
@@ -2856,6 +2863,7 @@ for _evt in ('after_insert', 'after_update', 'after_delete'):
 # ditangani oleh simpan_perubahan() (rollback) lalu handler terpusat (pesan ke pengguna).
 # Hanya pesanan baru (session.new) yang dicek, supaya data lama yang tidak sempurna
 # tidak memblokir admin saat mengubah status.
+# ═════════════════════════════════════════════════════════════
 def _validasi_rental_baru(session, flush_context, instances):
     for obj in list(session.new):
         if not isinstance(obj, Rental):
@@ -2902,9 +2910,7 @@ _sa_event.listen(_SaSession, 'before_flush', _validasi_rental_baru)
 
 # ═════════════════════════════════════════════════════════════
 #   O.   |   KOLEKSI & GENERICS
-# ═════════════════════════════════════════════════════════════
-# Materi Pertemuan 12 (Koleksi dan Generics) diterapkan pada data KeSanaSini.
-#
+# ═════════════════════════════════════════════════════════════#
 #   KOLEKSI  = WADAH  -> list (berurutan), tuple (tetap), set (unik), dict (kunci -> nilai)
 #   GENERICS = LABEL WADAH -> kelas dengan parameter tipe (A, B) yang ditentukan saat dipakai
 #
@@ -2934,6 +2940,7 @@ B = TypeVar("B")
 #   Pasangan[str, int]                -> ("Toyota Avanza", 12)
 #   Pasangan[RingkasanKendaraan, int] -> (objek kendaraan, jumlah disewa)
 # Analogi: toples berlabel. Bentuk toplesnya sama, labelnya (tipe isi) yang berbeda.
+# ─────────────────────────────────────────────────────────────
 class Pasangan(Generic[A, B]):
     """Wadah berisi dua nilai: pertama (tipe A) dan kedua (tipe B)."""
 
@@ -2970,6 +2977,7 @@ class Pasangan(Generic[A, B]):
 #
 # [KOLEKSI - URUTAN ALAMI]: __lt__ ("kurang dari") = aturan urut baku di DALAM kelas:
 #   harga per hari termurah dulu; jika harganya sama, urut plat nomor.
+# ─────────────────────────────────────────────────────────────
 class RingkasanKendaraan:
     """Data ringkas kendaraan dengan aturan kesamaan dan urutan alami."""
 
@@ -3040,6 +3048,7 @@ class RingkasanKendaraan:
 #   laporan.jenis_kendaraan()          -> list[str]  (dari set, lalu diurutkan)
 #
 # Dipakai di: routes.py admin_dashboard() -> tabel "Kendaraan Terlaris" di admin/dashboard.html.
+# ─────────────────────────────────────────────────────────────
 class LaporanRental:
     """Laporan penyewaan dari sekumpulan objek Rental."""
 
