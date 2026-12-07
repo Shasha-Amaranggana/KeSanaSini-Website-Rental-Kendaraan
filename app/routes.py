@@ -316,9 +316,7 @@ def tanggal_id(value):
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-#
-#                                                   PENGATURAN USER
-#
+#                                                   [PENGATURAN USER]
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 
@@ -493,6 +491,7 @@ def hasil_pencarian():
 # ═════════════════════════════════════════════════════════════
 #   DETAIL KENDARAAN DAN ULASAN
 # ═════════════════════════════════════════════════════════════
+
 # Menampilkan detail kendaraan, jadwal sewa, harga, dan ulasan.
 @bp.route('/detail-kendaraan/<int:vehicle_id>')
 def detail_kendaraan(vehicle_id):
@@ -619,6 +618,7 @@ ALASAN_PEMBATALAN_USER = [
 # ═════════════════════════════════════════════════════════════
 #   FUNGSI BANTUAN PEMBATALAN DAN DOKUMEN
 # ═════════════════════════════════════════════════════════════
+
 # [OOP - ABSTRAKSI & INSPEKSI RIWAYAT OBJEK]
 # Memeriksa apakah objek Rental sudah dibayar berdasarkan atribut payment_status,
 # status pesanan aktif, maupun koleksi objek riwayat status (status_history).
@@ -1422,9 +1422,7 @@ def kelola_pesanan():
 #   PENGAJUAN PEMBATALAN PESANAN OLEH PENGGUNA
 # ═════════════════════════════════════════════════════════════
 # Route POST digunakan untuk menerima permohonan pembatalan pesanan.
-@bp.route(
-    '/detail-pesanan/<int:rental_id>/batalkan',
-    methods=['POST'])
+@bp.route('/detail-pesanan/<int:rental_id>/batalkan', methods=['POST'])
 def batalkan_pesanan_user(rental_id):
     if 'user_id' not in session:
         return redirect(url_for('main.login'))
@@ -2286,341 +2284,8 @@ def ganti_password():
 
 
 
-# ═════════════════════════════════════════════════════════════
-#   HALAMAN LOGIN | REGISTER | LOGOUT
-# ═════════════════════════════════════════════════════════════
-@bp.route('/login', methods=['GET', 'POST'])
-def login():
-    # Hapus pesan validasi jadwal dari antrean flash
-    # agar tidak ikut tampil di halaman login.
-    flash_lama = session.get('_flashes', [])
-
-    pesan_jadwal = (
-        'Pengambilan kendaraan harus dijadwalkan',
-        'Jadwal pengambilan harus minimal 25 jam',
-    )
-
-    flash_lama = [
-        item for item in flash_lama
-        if not any(teks in item[1] for teks in pesan_jadwal)
-    ]
-
-    if flash_lama:
-        session['_flashes'] = flash_lama
-    else:
-        session.pop('_flashes', None)
-        
-    if request.method == 'POST':
-        email = request.form.get('email')
-        password = request.form.get('password')
-        
-        user = User.query.filter_by(email=email).first()
-        
-        if user and user.check_password(password):
-
-            # Tolak login jika akun dinonaktifkan admin
-            if not user.is_active:
-                flash('Akun Anda telah dinonaktifkan. Silakan hubungi admin.')
-                return redirect(url_for('main.login'))
-
-            session['user_id'] = user.id
-            session['user_name'] = user.name
-            session['user_email'] = user.email
-            session['user_role'] = user.role  # Simpan jabatan di session
-
-            # POLISI LALU LINTAS (If-Else Role)
-            if user.role in ('admin', 'superadmin'):
-                return redirect(url_for('main.admin_dashboard'))
-            else:
-                return redirect(url_for('main.index'))
-        else:
-            flash('Email atau kata sandi salah. Silakan coba lagi.')
-            return redirect(url_for('main.login'))
-
-    return render_template('loginRegister.html', mode='login')
-
-
-@bp.route('/login/google')
-def google_login():
-    # Cegah error jika kredensial Google belum disiapkan.
-    if (
-        not current_app.config.get('GOOGLE_CLIENT_ID')
-        or not current_app.config.get('GOOGLE_CLIENT_SECRET')
-    ):
-        flash('Login Google belum dikonfigurasi.', 'error')
-        return redirect(url_for('main.login'))
-
-    redirect_uri = url_for(
-        'main.google_callback',
-        _external=True
-    )
-
-    return oauth.google.authorize_redirect(
-        redirect_uri,
-        prompt='select_account'
-    )
-
-
-@bp.route('/login/google/callback')
-def google_callback():
-    # Ambil dan verifikasi hasil autentikasi dari Google.
-    try:
-        token = oauth.google.authorize_access_token()
-        google_user = token.get('userinfo')
-    except Exception:
-        current_app.logger.exception(
-            'Proses login Google gagal.'
-        )
-        flash(
-            'Login Google gagal. Silakan coba lagi.',
-            'error'
-        )
-        return redirect(url_for('main.login'))
-
-    if not google_user:
-        flash(
-            'Data akun Google tidak berhasil diperoleh.',
-            'error'
-        )
-        return redirect(url_for('main.login'))
-
-    # Hanya terima alamat email yang telah diverifikasi Google.
-    email = (google_user.get('email') or '').strip()
-
-    if not email or google_user.get('email_verified') is not True:
-        flash(
-            'Email Google tidak dapat diverifikasi.',
-            'error'
-        )
-        return redirect(url_for('main.login'))
-
-    # OPSI B: cari akun yang sudah ada, tanpa membuat akun baru.
-    user = User.query.filter(
-        db.func.lower(User.email) == email.lower()
-    ).first()
-
-    if not user:
-        flash(
-            'Email Google belum terdaftar. '
-            'Silakan registrasi terlebih dahulu.',
-            'error'
-        )
-        return redirect(url_for('main.register'))
-
-    # Akun yang dinonaktifkan tidak boleh login dengan Google.
-    if not user.is_active:
-        flash(
-            'Akun Anda sedang dinonaktifkan. Hubungi admin.',
-            'error'
-        )
-        return redirect(url_for('main.login'))
-
-    # Buat session aplikasi setelah identitas berhasil diperiksa.
-    session.clear()
-    session['user_id'] = user.id
-    session['user_name'] = user.name
-    session['user_email'] = user.email
-    session['user_role'] = user.role
-
-    # Pertahankan pemisahan halaman berdasarkan role.
-    if user.role in ('admin', 'superadmin'):
-        return redirect(url_for('main.admin_dashboard'))
-
-    return redirect(url_for('main.index'))
-
-
-def kirim_email_reset_password(email_tujuan, reset_url):
-    """Kirim tautan reset password melalui Gmail SMTP."""
-
-    email_pengirim = os.getenv('SMTP_EMAIL')
-    app_password = os.getenv('SMTP_APP_PASSWORD')
-    smtp_host = os.getenv('SMTP_HOST', 'smtp.gmail.com')
-    smtp_port = int(os.getenv('SMTP_PORT', '587'))
-
-    if not email_pengirim or not app_password:
-        raise RuntimeError(
-            'SMTP_EMAIL dan SMTP_APP_PASSWORD belum dikonfigurasi.'
-        )
-
-    pesan = EmailMessage()
-    pesan['Subject'] = 'Reset Password KeSanaSini'
-    pesan['From'] = f'KeSanaSini <{email_pengirim}>'
-    pesan['To'] = email_tujuan
-
-    # Versi teks biasa jika aplikasi email tidak mendukung HTML.
-    pesan.set_content(
-        f'''Halo,
-
-Kami menerima permintaan untuk mengatur ulang password
-akun KeSanaSini Anda.
-
-Klik tautan berikut untuk membuat password baru:
-{reset_url}
-
-Tautan ini berlaku selama 15 menit.
-
-Jika Anda tidak meminta reset password, abaikan email ini.
-
-Salam,
-Tim KeSanaSini
-'''
-    )
-
-    # Versi HTML agar link mudah diklik.
-    url_aman = escape(reset_url, quote=True)
-
-    pesan.add_alternative(
-        f'''\
-<html>
-<body>
-    <h2>Reset Password KeSanaSini</h2>
-    <p>Kami menerima permintaan untuk mengatur ulang
-    password akun KeSanaSini Anda.</p>
-
-    <p>
-        <a href="{url_aman}">Reset Password</a>
-    </p>
-
-    <p>Link berlaku selama 15 menit.</p>
-
-    <p>Jika Anda tidak meminta reset password,
-    abaikan email ini.</p>
-
-    <p>Salam,<br>Tim KeSanaSini</p>
-</body>
-</html>
-''',
-        subtype='html'
-    )
-
-    # App Password Google dapat ditampilkan dengan spasi.
-    app_password = app_password.strip().replace(' ', '')
-
-    with smtplib.SMTP(
-        smtp_host,
-        smtp_port,
-        timeout=20
-    ) as server:
-        server.ehlo()
-        server.starttls(
-            context=ssl.create_default_context()
-        )
-        server.ehlo()
-        server.login(email_pengirim, app_password)
-        server.send_message(pesan)
-
-
-@bp.route('/lupa-password', methods=['GET', 'POST'])
-def lupa_password():
-    if request.method == 'POST':
-        email = (request.form.get('email') or '').strip()
-
-        user = User.query.filter(
-            db.func.lower(User.email) == email.lower()
-        ).first()
-
-        # Pesan tetap sama agar tidak membocorkan
-        # apakah email terdaftar.
-        flash(
-            'Jika email terdaftar, tautan reset akan dikirim. '
-            'Periksa kotak masuk dan folder spam.',
-            'info'
-        )
-
-        if user:
-            serializer = URLSafeTimedSerializer(
-                current_app.config['SECRET_KEY'],
-                salt='kesanasini-password-reset'
-            )
-
-            token = serializer.dumps({
-                'user_id': user.id,
-                'password_hash': user.password_hash
-            })
-
-            reset_url = url_for(
-                'main.reset_password',
-                token=token,
-                _external=True
-            )
-
-            try:
-                kirim_email_reset_password(
-                    user.email,
-                    reset_url
-                )
-            except Exception:
-                current_app.logger.exception(
-                    'Gagal mengirim email reset password.'
-                )
-
-        return redirect(
-            url_for('main.lupa_password')
-        )
-
-    return render_template(
-        'loginRegister.html',
-        mode='forgot_password'
-    )
-
-
-@bp.route('/reset-password/<token>', methods=['GET', 'POST'])
-def reset_password(token):
-    serializer = URLSafeTimedSerializer(
-        current_app.config['SECRET_KEY'],
-        salt='kesanasini-password-reset'
-    )
-
-    try:
-        data = serializer.loads(token, max_age=900)
-    except SignatureExpired:
-        flash('Tautan reset sudah kedaluwarsa. Silakan minta tautan baru.', 'error')
-        return redirect(url_for('main.lupa_password'))
-    except BadSignature:
-        flash('Tautan reset tidak valid.', 'error')
-        return redirect(url_for('main.lupa_password'))
-
-    user = db.session.get(User, data.get('user_id'))
-
-    # Token tidak berlaku lagi jika password sudah berubah.
-    if not user or user.password_hash != data.get('password_hash'):
-        flash('Tautan reset tidak valid atau sudah digunakan.', 'error')
-        return redirect(url_for('main.lupa_password'))
-
-    if request.method == 'POST':
-        password = request.form.get('password') or ''
-        confirm_password = request.form.get('confirm_password') or ''
-
-        if len(password) < 8 or not any(c.isalpha() for c in password) \
-                or not any(c.isdigit() for c in password):
-            flash(
-                'Password minimal 8 karakter dan harus mengandung huruf serta angka.',
-                'error'
-            )
-        elif password != confirm_password:
-            flash('Konfirmasi password tidak cocok.', 'error')
-        elif user.check_password(password):
-            flash('Gunakan password yang berbeda dari password lama.', 'error')
-        else:
-            user.set_password(password)
-            db.session.commit()
-
-            flash('Password berhasil diubah. Silakan login.', 'success')
-            return redirect(url_for('main.login'))
-
-    return render_template(
-    'loginRegister.html',
-    mode='reset_password',
-    token=token
-)
-
-
-
-
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-#
-#                                                   PENGATURAN ADMIN
-#
+#                                                [PENGATURAN ADMIN & SUPERADMIN]
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 def admin_required(view_func):
     """Decorator: hanya user dengan role 'admin' yang boleh masuk."""
@@ -3015,7 +2680,6 @@ RENTAL_TYPES = ('Sopir & Tanpa Sopir', 'Tanpa Sopir', 'Dengan Sopir')
 
 
 # PEMBERSIH & PENGUBAH NILAI
-# ---------------------------------------------------------
 def _to_int(value, default=None):
     """'12' -> 12, '' / None / 'abc' -> default."""
     try:
@@ -3038,7 +2702,6 @@ def _allowed(options, current, attr):
 
 
 # PEMBACAAN & VALIDASI FORM
-# ---------------------------------------------------------
 # Kunci form berbahasa Indonesia (merek, tipe, ...) dipetakan ke
 # nama kolom model (brand, model, ...). Mengembalikan (data, error);
 # error berisi None bila seluruh validasi lolos.
@@ -3092,7 +2755,6 @@ def _read_vehicle_form(form, current=None):
 
 
 # DATA AWAL FORM UBAH
-# ---------------------------------------------------------
 def _vehicle_to_form(v):
     """Nilai awal form ubah, dari database. Kuncinya = atribut name di form."""
     s = lambda x: '' if x is None else str(x)
@@ -3109,7 +2771,6 @@ def _vehicle_to_form(v):
 
 
 # PENCEGAHAN DUPLIKAT
-# ---------------------------------------------------------
 # exclude_id diisi saat mengubah, supaya unit tidak dianggap
 # duplikat dirinya sendiri.
 def _find_duplicate(data, exclude_id=None):
@@ -3129,7 +2790,6 @@ def _find_duplicate(data, exclude_id=None):
 
 
 # PENGELOLAAN FILE FOTO
-# ---------------------------------------------------------
 def _images_dir():
     # root_path = folder paket app/, jadi tidak bergantung pada folder tempat server dijalankan
     return os.path.join(current_app.root_path, 'static', 'images')
@@ -3493,7 +3153,6 @@ def superadmin_required(view_func):
         return view_func(*args, **kwargs)
     return wrapper
 
-
 # ---------------------------------------------------------
 # [OOP - ABSTRAKSI & ENKAPSULASI: GUARD / INTERCEPTOR PATTERN]
 # Mengenkapsulasi aturan validasi status akun aktif/nonaktif pada level
@@ -3529,12 +3188,14 @@ class AccountStatusGuard:
             return redirect(url_for('main.index'))
         return None
 
-
 # Dijalankan di setiap request setelah admin_bp terdaftar
 admin_bp.before_app_request(AccountStatusGuard.check)
 
 
-# ---------- SERVICE (logika bisnis, berbasis class) ----------
+
+# ═════════════════════════════════════════════════════════════
+#   SERVICE: LOGIKA BISNIS
+# ═════════════════════════════════════════════════════════════
 
 # [OOP - PEWARISAN / INHERITANCE: CUSTOM EXCEPTION]
 # Mewarisi kelas Exception bawaan Python untuk menangani kegagalan validasi form.
@@ -3915,7 +3576,10 @@ class AdminService(BaseUserService):
         return target
 
 
-# ---------- CONTROLLER ADMIN: halaman Pelanggan (admin_bp) ----------
+
+# ═════════════════════════════════════════════════════════════
+#   CONTROLLER ADMIN
+# ═════════════════════════════════════════════════════════════
 
 # [OOP - PEWARISAN & CLASS-BASED VIEWS (MethodView)]:
 # Mewarisi MethodView dari Flask untuk menstrukturkan handler HTTP (GET)
@@ -4030,7 +3694,10 @@ admin_bp.add_url_rule('/<int:user_id>/status',
                       methods=['POST'])
 
 
-# ---------- CONTROLLER SUPER ADMIN: halaman Admin (superadmin_bp) ----------
+
+# ═════════════════════════════════════════════════════════════
+#   CONTROLLER SUPER ADMIN
+# ═════════════════════════════════════════════════════════════
 
 # [OOP - PEWARISAN & KOMPOSISI (MethodView + AdminService)]:
 # Menangani halaman daftar admin dengan delegasi query ke AdminService()
@@ -4172,6 +3839,63 @@ def _delete_driver_file(filename):
         path = os.path.join(current_app.root_path, 'static', 'uploads', 'sopir', filename)
         if os.path.exists(path):
             os.remove(path)
+
+
+
+# ═════════════════════════════════════════════════════════════
+#   HALAMAN ADMIN: LIVE TRACKING
+# ═════════════════════════════════════════════════════════════
+@bp.route('/admin/tracking')
+@admin_required
+def admin_tracking():
+    focus_vehicle = request.args.get('vehicle_id', type=int)
+    return render_template(
+        'admin/tracking.html',
+        active_menu='tracking',
+        focus_vehicle=focus_vehicle,
+        **admin_context()
+    )
+
+import random
+from flask import jsonify
+
+@bp.route('/api/live-tracking')
+@admin_required
+def api_live_tracking():
+    # Ambil semua rental yang sedang dipakai
+    active_rentals = Rental.query.filter_by(status=Rental.STATUS_DIPAKAI).all()
+    
+    data = []
+    for r in active_rentals:
+        v = r.vehicle
+        if v.current_lat is not None and v.current_lng is not None:
+            # Sihir Simulasi: Geser posisi mobil sedikit secara acak
+            # 0.0001 derajat = sekitar 11 meter di dunia nyata
+            v.current_lat += random.uniform(-0.0001, 0.0001)
+            v.current_lng += random.uniform(-0.0001, 0.0001)
+            
+            data.append({
+                'rental_id': r.id,
+                'vehicle_id': v.id,
+                'booking_code': r.booking_code,
+                'customer_name': r.user.name,
+                'vehicle_name': f"{v.brand} {v.model} ({v.vehicle_number})",
+                'vehicle_type': v.vehicle_type,
+                'driver_name': r.driver.name if r.with_driver and r.driver else "Tanpa Sopir",
+                'lat': v.current_lat,
+                'lng': v.current_lng
+            })
+            
+    # Simpan pergeseran kordinat ke database
+    db.session.commit()
+    return jsonify(data)
+
+
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+#                                                   [PENGATURAN SOPIR]
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 
 
@@ -4343,6 +4067,336 @@ def pecat_sopir(id):
 
 
 
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+#                                          [HALAMAN UTAMA: LOGIN & REGISTRASI & LOGOUT]
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+@bp.route('/login', methods=['GET', 'POST'])
+def login():
+    # Hapus pesan validasi jadwal dari antrean flash
+    # agar tidak ikut tampil di halaman login.
+    flash_lama = session.get('_flashes', [])
+
+    pesan_jadwal = (
+        'Pengambilan kendaraan harus dijadwalkan',
+        'Jadwal pengambilan harus minimal 25 jam',
+    )
+
+    flash_lama = [
+        item for item in flash_lama
+        if not any(teks in item[1] for teks in pesan_jadwal)
+    ]
+
+    if flash_lama:
+        session['_flashes'] = flash_lama
+    else:
+        session.pop('_flashes', None)
+        
+    if request.method == 'POST':
+        email = request.form.get('email')
+        password = request.form.get('password')
+        
+        user = User.query.filter_by(email=email).first()
+        
+        if user and user.check_password(password):
+
+            # Tolak login jika akun dinonaktifkan admin
+            if not user.is_active:
+                flash('Akun Anda telah dinonaktifkan. Silakan hubungi admin.')
+                return redirect(url_for('main.login'))
+
+            session['user_id'] = user.id
+            session['user_name'] = user.name
+            session['user_email'] = user.email
+            session['user_role'] = user.role  # Simpan jabatan di session
+
+            # POLISI LALU LINTAS (If-Else Role)
+            if user.role in ('admin', 'superadmin'):
+                return redirect(url_for('main.admin_dashboard'))
+            else:
+                return redirect(url_for('main.index'))
+        else:
+            flash('Email atau kata sandi salah. Silakan coba lagi.')
+            return redirect(url_for('main.login'))
+
+    return render_template('loginRegister.html', mode='login')
+
+
+@bp.route('/login/google')
+def google_login():
+    # Cegah error jika kredensial Google belum disiapkan.
+    if (
+        not current_app.config.get('GOOGLE_CLIENT_ID')
+        or not current_app.config.get('GOOGLE_CLIENT_SECRET')
+    ):
+        flash('Login Google belum dikonfigurasi.', 'error')
+        return redirect(url_for('main.login'))
+
+    redirect_uri = url_for(
+        'main.google_callback',
+        _external=True
+    )
+
+    return oauth.google.authorize_redirect(
+        redirect_uri,
+        prompt='select_account'
+    )
+
+
+@bp.route('/login/google/callback')
+def google_callback():
+    # Ambil dan verifikasi hasil autentikasi dari Google.
+    try:
+        token = oauth.google.authorize_access_token()
+        google_user = token.get('userinfo')
+    except Exception:
+        current_app.logger.exception(
+            'Proses login Google gagal.'
+        )
+        flash(
+            'Login Google gagal. Silakan coba lagi.',
+            'error'
+        )
+        return redirect(url_for('main.login'))
+
+    if not google_user:
+        flash(
+            'Data akun Google tidak berhasil diperoleh.',
+            'error'
+        )
+        return redirect(url_for('main.login'))
+
+    # Hanya terima alamat email yang telah diverifikasi Google.
+    email = (google_user.get('email') or '').strip()
+
+    if not email or google_user.get('email_verified') is not True:
+        flash(
+            'Email Google tidak dapat diverifikasi.',
+            'error'
+        )
+        return redirect(url_for('main.login'))
+
+    # OPSI B: cari akun yang sudah ada, tanpa membuat akun baru.
+    user = User.query.filter(
+        db.func.lower(User.email) == email.lower()
+    ).first()
+
+    if not user:
+        flash(
+            'Email Google belum terdaftar. '
+            'Silakan registrasi terlebih dahulu.',
+            'error'
+        )
+        return redirect(url_for('main.register'))
+
+    # Akun yang dinonaktifkan tidak boleh login dengan Google.
+    if not user.is_active:
+        flash(
+            'Akun Anda sedang dinonaktifkan. Hubungi admin.',
+            'error'
+        )
+        return redirect(url_for('main.login'))
+
+    # Buat session aplikasi setelah identitas berhasil diperiksa.
+    session.clear()
+    session['user_id'] = user.id
+    session['user_name'] = user.name
+    session['user_email'] = user.email
+    session['user_role'] = user.role
+
+    # Pertahankan pemisahan halaman berdasarkan role.
+    if user.role in ('admin', 'superadmin'):
+        return redirect(url_for('main.admin_dashboard'))
+
+    return redirect(url_for('main.index'))
+
+
+def kirim_email_reset_password(email_tujuan, reset_url):
+    """Kirim tautan reset password melalui Gmail SMTP."""
+
+    email_pengirim = os.getenv('SMTP_EMAIL')
+    app_password = os.getenv('SMTP_APP_PASSWORD')
+    smtp_host = os.getenv('SMTP_HOST', 'smtp.gmail.com')
+    smtp_port = int(os.getenv('SMTP_PORT', '587'))
+
+    if not email_pengirim or not app_password:
+        raise RuntimeError(
+            'SMTP_EMAIL dan SMTP_APP_PASSWORD belum dikonfigurasi.'
+        )
+
+    pesan = EmailMessage()
+    pesan['Subject'] = 'Reset Password KeSanaSini'
+    pesan['From'] = f'KeSanaSini <{email_pengirim}>'
+    pesan['To'] = email_tujuan
+
+    # Versi teks biasa jika aplikasi email tidak mendukung HTML.
+    pesan.set_content(
+        f'''Halo,
+
+Kami menerima permintaan untuk mengatur ulang password
+akun KeSanaSini Anda.
+
+Klik tautan berikut untuk membuat password baru:
+{reset_url}
+
+Tautan ini berlaku selama 15 menit.
+
+Jika Anda tidak meminta reset password, abaikan email ini.
+
+Salam,
+Tim KeSanaSini
+'''
+    )
+
+    # Versi HTML agar link mudah diklik.
+    url_aman = escape(reset_url, quote=True)
+
+    pesan.add_alternative(
+        f'''\
+<html>
+<body>
+    <h2>Reset Password KeSanaSini</h2>
+    <p>Kami menerima permintaan untuk mengatur ulang
+    password akun KeSanaSini Anda.</p>
+
+    <p>
+        <a href="{url_aman}">Reset Password</a>
+    </p>
+
+    <p>Link berlaku selama 15 menit.</p>
+
+    <p>Jika Anda tidak meminta reset password,
+    abaikan email ini.</p>
+
+    <p>Salam,<br>Tim KeSanaSini</p>
+</body>
+</html>
+''',
+        subtype='html'
+    )
+
+    # App Password Google dapat ditampilkan dengan spasi.
+    app_password = app_password.strip().replace(' ', '')
+
+    with smtplib.SMTP(
+        smtp_host,
+        smtp_port,
+        timeout=20
+    ) as server:
+        server.ehlo()
+        server.starttls(
+            context=ssl.create_default_context()
+        )
+        server.ehlo()
+        server.login(email_pengirim, app_password)
+        server.send_message(pesan)
+
+
+@bp.route('/lupa-password', methods=['GET', 'POST'])
+def lupa_password():
+    if request.method == 'POST':
+        email = (request.form.get('email') or '').strip()
+
+        user = User.query.filter(
+            db.func.lower(User.email) == email.lower()
+        ).first()
+
+        # Pesan tetap sama agar tidak membocorkan
+        # apakah email terdaftar.
+        flash(
+            'Jika email terdaftar, tautan reset akan dikirim. '
+            'Periksa kotak masuk dan folder spam.',
+            'info'
+        )
+
+        if user:
+            serializer = URLSafeTimedSerializer(
+                current_app.config['SECRET_KEY'],
+                salt='kesanasini-password-reset'
+            )
+
+            token = serializer.dumps({
+                'user_id': user.id,
+                'password_hash': user.password_hash
+            })
+
+            reset_url = url_for(
+                'main.reset_password',
+                token=token,
+                _external=True
+            )
+
+            try:
+                kirim_email_reset_password(
+                    user.email,
+                    reset_url
+                )
+            except Exception:
+                current_app.logger.exception(
+                    'Gagal mengirim email reset password.'
+                )
+
+        return redirect(
+            url_for('main.lupa_password')
+        )
+
+    return render_template(
+        'loginRegister.html',
+        mode='forgot_password'
+    )
+
+
+@bp.route('/reset-password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    serializer = URLSafeTimedSerializer(
+        current_app.config['SECRET_KEY'],
+        salt='kesanasini-password-reset'
+    )
+
+    try:
+        data = serializer.loads(token, max_age=900)
+    except SignatureExpired:
+        flash('Tautan reset sudah kedaluwarsa. Silakan minta tautan baru.', 'error')
+        return redirect(url_for('main.lupa_password'))
+    except BadSignature:
+        flash('Tautan reset tidak valid.', 'error')
+        return redirect(url_for('main.lupa_password'))
+
+    user = db.session.get(User, data.get('user_id'))
+
+    # Token tidak berlaku lagi jika password sudah berubah.
+    if not user or user.password_hash != data.get('password_hash'):
+        flash('Tautan reset tidak valid atau sudah digunakan.', 'error')
+        return redirect(url_for('main.lupa_password'))
+
+    if request.method == 'POST':
+        password = request.form.get('password') or ''
+        confirm_password = request.form.get('confirm_password') or ''
+
+        if len(password) < 8 or not any(c.isalpha() for c in password) \
+                or not any(c.isdigit() for c in password):
+            flash(
+                'Password minimal 8 karakter dan harus mengandung huruf serta angka.',
+                'error'
+            )
+        elif password != confirm_password:
+            flash('Konfirmasi password tidak cocok.', 'error')
+        elif user.check_password(password):
+            flash('Gunakan password yang berbeda dari password lama.', 'error')
+        else:
+            user.set_password(password)
+            db.session.commit()
+
+            flash('Password berhasil diubah. Silakan login.', 'success')
+            return redirect(url_for('main.login'))
+
+    return render_template(
+    'loginRegister.html',
+    mode='reset_password',
+    token=token
+)
+
+
 @bp.route('/register', methods=['GET', 'POST'])
 def register():
     if request.method == 'POST':
@@ -4384,6 +4438,7 @@ def register():
 
     return render_template('loginRegister.html', mode='register')
 
+
 @bp.route('/logout', methods=['GET', 'POST'])
 def logout():
     session.clear()
@@ -4393,53 +4448,3 @@ def logout():
     session.pop('user_role', None)
     flash('Kamu berhasil logout.', 'success')
     return redirect(url_for('main.login'))
-
-
-
-# ═════════════════════════════════════════════════════════════
-#   HALAMAN ADMIN: LIVE TRACKING
-# ═════════════════════════════════════════════════════════════
-@bp.route('/admin/tracking')
-@admin_required
-def admin_tracking():
-    focus_vehicle = request.args.get('vehicle_id', type=int)
-    return render_template(
-        'admin/tracking.html',
-        active_menu='tracking',
-        focus_vehicle=focus_vehicle,
-        **admin_context()
-    )
-
-import random
-from flask import jsonify
-
-@bp.route('/api/live-tracking')
-@admin_required
-def api_live_tracking():
-    # Ambil semua rental yang sedang dipakai
-    active_rentals = Rental.query.filter_by(status=Rental.STATUS_DIPAKAI).all()
-    
-    data = []
-    for r in active_rentals:
-        v = r.vehicle
-        if v.current_lat is not None and v.current_lng is not None:
-            # Sihir Simulasi: Geser posisi mobil sedikit secara acak
-            # 0.0001 derajat = sekitar 11 meter di dunia nyata
-            v.current_lat += random.uniform(-0.0001, 0.0001)
-            v.current_lng += random.uniform(-0.0001, 0.0001)
-            
-            data.append({
-                'rental_id': r.id,
-                'vehicle_id': v.id,
-                'booking_code': r.booking_code,
-                'customer_name': r.user.name,
-                'vehicle_name': f"{v.brand} {v.model} ({v.vehicle_number})",
-                'vehicle_type': v.vehicle_type,
-                'driver_name': r.driver.name if r.with_driver and r.driver else "Tanpa Sopir",
-                'lat': v.current_lat,
-                'lng': v.current_lng
-            })
-            
-    # Simpan pergeseran kordinat ke database
-    db.session.commit()
-    return jsonify(data)
